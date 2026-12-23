@@ -6,19 +6,19 @@ import { useEffect, useMemo, useState } from "react";
 import { ActivityTransaction, Allocation, AllocationDetails, TreasuryActivity, TreasuryOverview, apiGet, asBigInt, formatDate, formatMoney } from "../lib/api";
 import { AppShell, UserChip } from "./navigation";
 
-function Header({ title, subtitle }: { title: string; subtitle: string }) {
+export function Header({ title, subtitle }: { title: string; subtitle: string }) {
   return <div className="topbar"><div><div className="eyebrow">Asgard / Treasury control</div><h1>{title}</h1><p className="subtitle">{subtitle}</p></div><UserChip /></div>;
 }
 
-function LoadingPanel({ label = "Loading live treasury state…" }: { label?: string }) {
+export function LoadingPanel({ label = "Loading live treasury state…" }: { label?: string }) {
   return <div className="panel panel-pad"><div className="skeleton" style={{ width: "34%", marginBottom: 12 }} /><div className="skeleton" style={{ width: "70%" }} /><p className="responsive-note">{label}</p></div>;
 }
 
-function ErrorPanel({ message, onRetry }: { message: string; onRetry: () => void }) {
+export function ErrorPanel({ message, onRetry }: { message: string; onRetry: () => void }) {
   return <div className="panel panel-pad empty-state error-state"><CircleAlert size={24} style={{ marginBottom: 8 }} /><p>{message}</p><button className="button secondary" style={{ marginTop: 14 }} onClick={onRetry}>Retry</button></div>;
 }
 
-function StatusPill({ status }: { status: string }) {
+export function StatusPill({ status }: { status: string }) {
   const normalized = status.toLowerCase();
   const className = normalized.includes("settled") ? "status-settled" : normalized.includes("fail") || normalized.includes("reject") || normalized.includes("expir") ? "status-failed" : "status-pending";
   return <span className={`status-pill ${className}`}>{status.replaceAll("_", " ")}</span>;

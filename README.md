@@ -142,7 +142,9 @@ PORT=3001 npm run dev
 ASGARD_API_ORIGIN=http://127.0.0.1:3001 npm run web:dev
 ```
 
-The Overview and Allocations views fetch live `/api/v1/treasury`, `/api/v1/activity`, and allocation-detail endpoints. They derive balances from persisted allocation state, show honest loading/error/empty states, and never insert illustrative completed transactions. Future workflow navigation remains visible but reports its unimplemented state until Issues #7–#8 add those APIs.
+Copy `web/.env.example` to `web/.env.local` to set the API origin and the authenticated user UUID used by workflow mutations. The seeded admin UUID is provided only for local development; production authentication must supply the real user identity.
+
+The Overview and Allocations views fetch live `/api/v1/treasury`, `/api/v1/activity`, and allocation-detail endpoints. Issue #7 adds working Payments, Approvals, Reservations, and Activity/Audit surfaces backed by the request, reservation, approval, and audit APIs. They derive balances from persisted allocation state, show honest loading/error/empty states, and never insert illustrative completed transactions.
 
 Every response uses a stable JSON envelope with a request ID. Monetary values are stored in lossless base units and returned as strings or `bigint` values inside the application boundary. The API layer will be extended by the payment and settlement issues without moving financial authority out of Soroban.
 
@@ -173,4 +175,4 @@ Cross-chain payments, bank integrations, voice commands, advanced forecasting, f
 
 ## Status
 
-Issues #2–#6 now provide the typed domain model, PostgreSQL schema and migrations, deterministic seed data, environment validation, API conventions, policy and approval enforcement, the Soroban treasury control contract, live settlement adapters, reconciliation evidence, and a working responsive frontend shell with Overview and Allocations views. The next work should follow Issues #7–#8 in vertical slices, keeping the contract, API, UI, and integration evidence moving together.
+Issues #2–#7 now provide the typed domain model, PostgreSQL schema and migrations, deterministic seed data, environment validation, API conventions, policy and approval enforcement, the Soroban treasury control contract, live settlement adapters, reconciliation evidence, and working responsive treasury, payment, approval, reservation, and audit workflows. The next work should follow Issue #8 in a reproducible integration slice, keeping the contract, API, UI, and evidence moving together.

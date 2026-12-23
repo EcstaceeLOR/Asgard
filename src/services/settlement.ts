@@ -291,6 +291,11 @@ export class SettlementService {
       `, [settlementId, code, message, retryable]);
       await client.query("UPDATE payment_requests SET status = 'failed' WHERE id = $1", [paymentRequestId]);
       await client.query("UPDATE reservations SET status = 'failed', released_at = now(), release_reason = $2 WHERE payment_request_id = $1 AND status = 'reserved'", [paymentRequestId, code]);
+      const context = await this.getContext(client, paymentRequestId, false);
+      await client.query(`
+        INSERT INTO audit_events (organization_id, entity_type, entity_id, event_type, actor_user_id, source, payload)
+        VALUES ($1, 'settlement', $2, 'settlement_failed', NULL, 'stellar', $3::jsonb)
+      `, [context.organization_id, settlementId, JSON.stringify({ code, message, retryable })]);
       await client.query("COMMIT");
       const row = result.rows[0];
       if (!row) throw new ApiError(500, "INTERNAL_ERROR", "Settlement failure was not persisted");
@@ -325,6 +330,16 @@ export class SettlementService {
       await client.query("UPDATE payment_requests SET status = 'settled' WHERE id = $1", [paymentRequestId]);
       await client.query("UPDATE reservations SET status = 'consumed', released_at = NULL, release_reason = NULL WHERE payment_request_id = $1", [paymentRequestId]);
       await this.writeEvents(client, paymentRequestId, [reservation, approval, final]);
+      const context = await this.getContext(client, paymentRequestId, false);
+      await client.query(`
+        INSERT INTO audit_events (organization_id, entity_type, entity_id, event_type, actor_user_id, source, payload)
+        VALUES ($1, 'settlement', $2, 'settlement_confirmed', NULL, 'stellar', $3::jsonb)
+      `, [context.organization_id, settlementId, JSON.stringify({
+        transactionHash: final.transactionHash,
+        ledger: final.ledger,
+        explorerUrl: final.explorerUrl,
+        amount: amount.toString(),
+      })]);
       await client.query("COMMIT");
     } catch (error) {
       await client.query("ROLLBACK");

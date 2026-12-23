@@ -6,6 +6,7 @@ import { PaymentRequestService } from "./services/payment-requests.js";
 import { SettlementService } from "./services/settlement.js";
 import { createSorobanAdapter } from "./stellar/soroban.js";
 import { createReconciliationWorker } from "./services/reconciliation.js";
+import { WorkflowService } from "./services/workflows.js";
 
 const config = loadConfig();
 const pool = createDbPool(config.databaseUrl);
@@ -16,10 +17,12 @@ const sorobanAdapter = createSorobanAdapter(
   config.stellarNetwork,
 );
 const settlementService = new SettlementService(pool, sorobanAdapter);
+const workflowService = new WorkflowService(pool, sorobanAdapter);
 const server = createApiServer({
   treasuryRepository: new TreasuryRepository(pool),
   paymentRequestService: new PaymentRequestService(pool),
   settlementService,
+  workflowService,
 });
 
 const reconciliationWorker = config.stellarSignerSecret
