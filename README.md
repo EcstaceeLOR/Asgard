@@ -119,6 +119,14 @@ The foundation API exposes:
 - `GET /api/v1/treasury` for the active treasury, configured asset, and allocation snapshots
 - `GET /api/v1/allocations` for allocation snapshots
 
+Issue #4 adds deterministic payment policy and role-protected mutation endpoints:
+
+- `POST /api/v1/payment-requests` creates an idempotent request and stores a versioned policy evaluation
+- `GET /api/v1/payment-requests/:id` returns the request, policy evidence, and latest approval
+- `POST /api/v1/payment-requests/:id/approval` records an idempotent approval or rejection
+
+Mutation requests require the authenticated user UUID in `x-user-id`. Requesters can create payment requests; approvers can approve or reject them; admins can perform both. Every mutation requires an idempotency key. Policy results are deterministic `pass`, `fail`, or `missing` outcomes with ordered checks, exact observed values, and the policy version used. A failed policy is persisted as `rejected`; missing policy information remains `pending_policy`; a passing policy enters `pending_approval` when approval is required.
+
 Every response uses a stable JSON envelope with a request ID. Monetary values are stored in lossless base units and returned as strings or `bigint` values inside the application boundary. The API layer will be extended by the payment and settlement issues without moving financial authority out of Soroban.
 
 Issue #3 adds the Soroban treasury contract under `contracts/treasury`. Its local checks can be run with:
@@ -148,4 +156,4 @@ Cross-chain payments, bank integrations, voice commands, advanced forecasting, f
 
 ## Status
 
-Issues #2 and #3 now provide the typed domain model, PostgreSQL schema and migration, deterministic seed data, environment validation, API conventions, read-only treasury endpoints, and the Soroban treasury control contract with reservation, approval, release, expiry, failure, settlement, and replay-protection rules. The next work should follow Issues #4–#8 in vertical slices, keeping the contract, API, UI, and integration evidence moving together.
+Issues #2–#4 now provide the typed domain model, PostgreSQL schema and migrations, deterministic seed data, environment validation, API conventions, read-only treasury endpoints, the Soroban treasury control contract, and a role-protected deterministic policy and approval layer. The next work should follow Issues #5–#8 in vertical slices, keeping the contract, API, UI, and integration evidence moving together.
