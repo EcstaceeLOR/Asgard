@@ -146,7 +146,55 @@ Copy `web/.env.example` to `web/.env.local` to set the API origin and the authen
 
 The Overview and Allocations views fetch live `/api/v1/treasury`, `/api/v1/activity`, and allocation-detail endpoints. Issue #7 adds working Payments, Approvals, Reservations, and Activity/Audit surfaces backed by the request, reservation, approval, and audit APIs. They derive balances from persisted allocation state, show honest loading/error/empty states, and never insert illustrative completed transactions.
 
-Every response uses a stable JSON envelope with a request ID. Monetary values are stored in lossless base units and returned as strings or `bigint` values inside the application boundary. The API layer will be extended by the payment and settlement issues without moving financial authority out of Soroban.
+## Reproducible verification runbook
+
+Issue #8 provides the repeatable verification path for a clean checkout. The local integration suite uses the real PostgreSQL schema, API server, policy service, settlement service, and workflow routes. It intentionally runs without a Stellar signer by default, so an unconfigured settlement is asserted as `failed` with `STELLAR_NOT_CONFIGURED` and an audit event; the UI never renders that state as a completed Stellar payment.
+
+```bash
+cp .env.example .env
+npm ci
+docker compose up -d postgres
+npm run db:migrate
+npm run db:seed
+npm run check
+ASGARD_INTEGRATION=1 npm run integration:test
+```
+
+`npm run check` runs the TypeScript typecheck, unit tests, server build, and production web build. The integration suite starts an ephemeral API listener and verifies:
+
+- an eligible Alpha request stores a passing policy checklist, appears in the approval queue, rejects requester self-approval, and transitions through admin approval;
+- idempotent request, approval, and settlement retries return the original result while conflicting settlement keys fail clearly;
+- settlement without a signer remains failed with an actionable message and audit evidence;
+- unauthorized budget/category use, Payroll Reserve misuse, protected reserve floors, and insufficient available capacity are rejected with the exact failing policy check;
+- reservation release refuses to claim success when a Soroban signer is unavailable.
+
+The Soroban contract tests cover the on-chain half of the six MVP scenarios, including real reservation capacity conflicts, duplicate request IDs, protected reserve floors, unauthorized recipients/categories, cancellation, expiry, failed-settlement release, and successful settlement. Run them when the Rust toolchain is installed:
+
+```bash
+npm run contract:test
+npm run contract:build
+```
+
+### Stellar Testnet smoke flow
+
+The live smoke flow is opt-in because it submits a real Testnet transaction and requires funded credentials. Before running it, deploy the contract, register its contract ID on the seeded treasury, configure the signer as the contract approver and settlement operator, and fund the signer and treasury asset balance. Then run:
+
+```bash
+ASGARD_INTEGRATION=1 ASGARD_LIVE_STELLAR=1 npm run integration:test
+```
+
+The smoke flow creates a real request, approves it, reserves and settles it through Soroban, asserts the returned Testnet transaction hash and explorer URL, and runs the reconciliation worker against the configured contract. It does not substitute a mock hash or mark a failed submission as settled.
+
+### Troubleshooting
+
+- `ECONNREFUSED 127.0.0.1:5432`: run `docker compose up -d postgres`, wait for `docker compose ps` to show `healthy`, then rerun `npm run db:migrate` and `npm run db:seed`.
+- `Database is not seeded`: rerun `npm run db:seed` against the same `DATABASE_URL` used by the API.
+- `STELLAR_NOT_CONFIGURED`: expected for the default local run. Configure `STELLAR_SIGNER_SECRET` only in a runtime secret store when you intend to submit Testnet transactions.
+- `SOROBAN_MAPPING_MISSING`: register the deployed Soroban contract on the treasury and ensure every allocation has its `soroban_allocation_id`.
+- `confirmed settlement must include a Stellar transaction hash`: inspect the Soroban RPC response and signer/network configuration; never edit the database to manufacture evidence.
+- Rust contract commands unavailable: install the pinned Rust/Soroban toolchain, then rerun `npm run contract:test`; the TypeScript/API checks remain independently runnable.
+
+Every response uses a stable JSON envelope with a request ID. Monetary values are stored in lossless base units and returned as strings or `bigint` values inside the application boundary. The API and UI expose Soroban evidence without moving financial authority out of the contract.
 
 Issue #3 adds the Soroban treasury contract under `contracts/treasury`. Its local checks can be run with:
 
@@ -175,4 +223,4 @@ Cross-chain payments, bank integrations, voice commands, advanced forecasting, f
 
 ## Status
 
-Issues #2–#7 now provide the typed domain model, PostgreSQL schema and migrations, deterministic seed data, environment validation, API conventions, policy and approval enforcement, the Soroban treasury control contract, live settlement adapters, reconciliation evidence, and working responsive treasury, payment, approval, reservation, and audit workflows. The next work should follow Issue #8 in a reproducible integration slice, keeping the contract, API, UI, and evidence moving together.
+Issues #2–#8 now provide the typed domain model, PostgreSQL schema and migrations, deterministic seed data, environment validation, API conventions, policy and approval enforcement, the Soroban treasury control contract, live settlement adapters, reconciliation evidence, working responsive treasury/payment/approval/reservation/audit workflows, and a reproducible verification runbook. Deployment configuration for the contract, backend, and frontend is tracked separately in the deployment backlog.
