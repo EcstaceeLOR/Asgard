@@ -1,1 +1,113 @@
 # Asgard
+
+Asgard is a commitment-aware treasury control layer for Stellar. It helps a business ensure that each payment comes from an eligible budget, follows its financial policies, and cannot consume funds already committed elsewhere.
+
+The product is being built as a working end-to-end application. The MVP must use Soroban for critical reservation and settlement rules and Stellar Testnet for real payment execution. Screens that only simulate a successful payment do not satisfy the project goal.
+
+## Product principle
+
+A treasury can have enough money overall while lacking enough money for a specific expense. Asgard keeps these states separate:
+
+```text
+total treasury balance
+allocated funds
+reserved funds
+spent funds
+available funds
+```
+
+For every allocation, the core invariant is:
+
+```text
+reserved_amount + spent_amount <= allocation_limit
+```
+
+## MVP outcome
+
+An authorized requester submits a payment, Asgard identifies an eligible allocation, evaluates deterministic policies, reserves funds on Soroban, routes the request to a human approver when required, executes an authorized Stellar Testnet payment, reconciles the result, and displays an auditable settlement record.
+
+The initial business treasury has three allocations:
+
+- **Project Alpha** for approved development and project expenses
+- **Project Beta** for a separate project budget
+- **Payroll Reserve** for salaries and benefits, protected from ordinary vendor payments
+
+The MVP supports approved recipients, expense categories, per-payment limits, reserve floors, requester and approver roles, reservation expiry, cancellation and failure release, replay protection, and transaction hashes.
+
+## Core workflow
+
+```text
+Payment request
+      ↓
+Allocation and policy evaluation
+      ↓
+Soroban reservation
+      ↓
+Human approval
+      ↓
+Authorized Stellar payment
+      ↓
+Settlement reconciliation
+      ↓
+Audit record and updated balances
+```
+
+AI can convert natural language into a structured proposal, suggest an allocation, identify missing information, explain a policy result, and summarize activity. AI cannot approve payments, alter policies, access private keys, move funds, or bypass Soroban. The structured payment form remains fully usable with AI disabled.
+
+## Product surfaces
+
+The attached multi-page Asgard UI design is the visual reference. It defines the information hierarchy and visual language, while the application remains the source of truth for all data and state.
+
+- **Overview** — treasury KPIs, available and reserved funds, allocation health, recent transactions, and policy explanations
+- **Allocations** — budgets, utilization, recipients, categories, protected reserves, limits, and policy status
+- **Approvals** — payment details, policy checklist, budget impact, approval decision, and settlement timeline
+- **Reservations & Audit** — pending commitments, conflicts, release actions, event evidence, exports, and Stellar transaction links
+
+The design direction uses deep navy and violet surfaces, neon purple active navigation, mint success states, amber warnings, rounded panels, and dense but readable financial tables.
+
+## Architecture
+
+| Layer | Responsibility |
+| --- | --- |
+| Next.js, TypeScript, Tailwind CSS | Product UI and treasury workflows |
+| Node.js, TypeScript | API boundary, authorization, policy orchestration, and reconciliation |
+| PostgreSQL | Business metadata, payment requests, invoices, user roles, explanations, and indexed events |
+| Rust, Soroban | Treasury control, allocations, reservations, policy-critical checks, settlement, expiry, and emitted events |
+| Stellar Testnet | Real asset transfers and verifiable transaction records |
+
+PostgreSQL may index and explain what happened. It must not replace Soroban as the authority for critical reservation and settlement state.
+
+## First build backlog
+
+The implementation plan and acceptance criteria live in [Issue #1 — Build Asgard MVP end to end](https://github.com/EcstaceeLOR/Asgard/issues/1).
+
+The first vertical slice is complete only when it can demonstrate all of the following:
+
+1. A valid Alpha payment is approved, reserved, executed, and reconciled.
+2. An unauthorized Beta expense cannot use Alpha funds.
+3. Payroll Reserve rejects an ordinary vendor payment.
+4. Conflicting pending requests cannot reserve more than an allocation contains.
+5. Cancellation or expiry releases a reservation.
+6. A completed payment displays its allocation, policy result, approval, Stellar transaction hash, and updated balances.
+
+## Local development
+
+The repository is being initialized from the foundation upward. Setup commands will be added as the application and contract packages land. The eventual local workflow will include:
+
+```bash
+# install dependencies
+# start PostgreSQL and the application
+# deploy or connect to the Soroban Testnet contract
+# seed Alpha, Beta, Payroll Reserve, recipients, categories, and policies
+# run the end-to-end demo flow
+```
+
+Do not treat illustrative data from the design PDF as production state. Demo data must be seeded by the application and every settlement shown as complete must be backed by a real Testnet transaction.
+
+## Non-goals for the MVP
+
+Cross-chain payments, bank integrations, voice commands, advanced forecasting, full accounting integrations, autonomous approvals, complex supplier identity verification, enterprise procurement systems, and mainnet financial operations are outside the first release.
+
+## Status
+
+The repository currently contains the product charter and the implementation backlog. The next work should follow Issue #1 in vertical slices, keeping the contract, API, UI, and integration evidence moving together.
