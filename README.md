@@ -81,6 +81,16 @@ PostgreSQL may index and explain what happened. It must not replace Soroban as t
 
 The implementation plan and acceptance criteria live in [Issue #1 — Build Asgard MVP end to end](https://github.com/EcstaceeLOR/Asgard/issues/1).
 
+The work is decomposed into these implementation issues:
+
+- [Issue #2 — Foundation domain model and API](https://github.com/EcstaceeLOR/Asgard/issues/2)
+- [Issue #3 — Soroban treasury control contract](https://github.com/EcstaceeLOR/Asgard/issues/3)
+- [Issue #4 — Deterministic policy engine and roles](https://github.com/EcstaceeLOR/Asgard/issues/4)
+- [Issue #5 — Stellar Testnet settlement and reconciliation](https://github.com/EcstaceeLOR/Asgard/issues/5)
+- [Issue #6 — Frontend foundation and core views](https://github.com/EcstaceeLOR/Asgard/issues/6)
+- [Issue #7 — Approvals, reservations, and audit workflows](https://github.com/EcstaceeLOR/Asgard/issues/7)
+- [Issue #8 — Integration tests and reproducible demo runbook](https://github.com/EcstaceeLOR/Asgard/issues/8)
+
 The first vertical slice is complete only when it can demonstrate all of the following:
 
 1. A valid Alpha payment is approved, reserved, executed, and reconciled.
