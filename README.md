@@ -121,6 +121,15 @@ The foundation API exposes:
 
 Every response uses a stable JSON envelope with a request ID. Monetary values are stored in lossless base units and returned as strings or `bigint` values inside the application boundary. The API layer will be extended by the payment and settlement issues without moving financial authority out of Soroban.
 
+Issue #3 adds the Soroban treasury contract under `contracts/treasury`. Its local checks can be run with:
+
+```bash
+cargo test -p asgard-treasury
+cargo build -p asgard-treasury --target wasm32v1-none --release
+```
+
+The wasm artifact is written to `target/wasm32v1-none/release/asgard_treasury.wasm`. The repository pins the Soroban SDK and build-system version in the workspace configuration so contract builds fail clearly when the toolchain is incompatible.
+
 Run the foundation checks with:
 
 ```bash
@@ -139,4 +148,4 @@ Cross-chain payments, bank integrations, voice commands, advanced forecasting, f
 
 ## Status
 
-Issue #2 now provides the typed domain model, PostgreSQL schema and migration, deterministic seed data, environment validation, API conventions, and read-only treasury endpoints. The next work should follow Issues #3–#8 in vertical slices, keeping the contract, API, UI, and integration evidence moving together.
+Issues #2 and #3 now provide the typed domain model, PostgreSQL schema and migration, deterministic seed data, environment validation, API conventions, read-only treasury endpoints, and the Soroban treasury control contract with reservation, approval, release, expiry, failure, settlement, and replay-protection rules. The next work should follow Issues #4–#8 in vertical slices, keeping the contract, API, UI, and integration evidence moving together.
