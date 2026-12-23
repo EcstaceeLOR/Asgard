@@ -92,6 +92,8 @@ async function deployContract(wasm) {
     ? sent.result
     : typeof sent.result?.contractId === "function"
       ? sent.result.contractId()
+      : sent.result?.options?.contractId
+        ? sent.result.options.contractId
       : String(sent.result);
   const transactionHash = sent.sendTransactionResponse?.hash || null;
   if (!/^C[A-Z2-7]{55}$/.test(contractId)) throw new Error(`Soroban deploy did not return a contract ID: ${contractId}`);
