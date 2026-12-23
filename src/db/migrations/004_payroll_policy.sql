@@ -9,7 +9,6 @@ WHERE allocation_key = 'payroll';
 
 UPDATE policy_configs p
 SET max_single_payment_amount = a.limit_amount,
-    updated_at = now()
 FROM allocations a
 WHERE p.allocation_id = a.id
   AND a.allocation_key = 'payroll'
