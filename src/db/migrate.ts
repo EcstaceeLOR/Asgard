@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfig } from "../config/env.js";
@@ -20,20 +20,25 @@ async function migrate(): Promise<void> {
       )
     `);
 
-    const migrationPath = join(currentDirectory, "migrations", "001_initial.sql");
-    const migration = await readFile(migrationPath, "utf8");
-    const version = "001_initial";
-    const existing = await client.query<{ version: string }>(
-      "SELECT version FROM schema_migrations WHERE version = $1",
-      [version],
-    );
+    const migrationDirectory = join(currentDirectory, "migrations");
+    const migrationFiles = (await readdir(migrationDirectory))
+      .filter((file) => /^\d+_[a-z0-9_]+\.sql$/.test(file))
+      .sort();
 
-    if (existing.rowCount === 0) {
-      await client.query(migration);
-      await client.query("INSERT INTO schema_migrations (version) VALUES ($1)", [version]);
-      console.log(`Applied migration ${version}`);
-    } else {
-      console.log(`Migration ${version} is already applied`);
+    for (const migrationFile of migrationFiles) {
+      const version = migrationFile.replace(/\.sql$/, "");
+      const existing = await client.query<{ version: string }>(
+        "SELECT version FROM schema_migrations WHERE version = $1",
+        [version],
+      );
+
+      if (existing.rowCount === 0) {
+        await client.query(await readFile(join(migrationDirectory, migrationFile), "utf8"));
+        await client.query("INSERT INTO schema_migrations (version) VALUES ($1)", [version]);
+        console.log(`Applied migration ${version}`);
+      } else {
+        console.log(`Migration ${version} is already applied`);
+      }
     }
 
     await client.query("COMMIT");

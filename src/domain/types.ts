@@ -25,6 +25,8 @@ export type SettlementStatus = "pending" | "submitted" | "confirmed" | "failed";
 
 export type UserRole = "requester" | "approver" | "admin";
 
+export type PolicyOutcome = "pass" | "fail" | "missing";
+
 export interface Money {
   amount: bigint;
   assetCode: string;
@@ -89,9 +91,25 @@ export interface PaymentRequest {
 
 export interface PolicyCheckResult {
   key: string;
+  status: PolicyOutcome;
   passed: boolean;
   message: string;
   observed: Record<string, string | number | boolean | null>;
+}
+
+export interface PolicyConfig {
+  version: number;
+  maxSinglePaymentAmount: bigint;
+  requiresApproval: boolean;
+  enforceReserveFloor: boolean;
+}
+
+export interface PolicyEvaluation {
+  outcome: PolicyOutcome;
+  policyVersion: number | null;
+  allocationId: UUID | null;
+  requiresApproval: boolean | null;
+  checks: PolicyCheckResult[];
 }
 
 export interface ApiMeta {
