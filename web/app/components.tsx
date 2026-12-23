@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUpRight, Check, CircleAlert, ExternalLink, FolderKanban, Info, LockKeyhole, Sparkles } from "lucide-react";
+import { ArrowUpRight, Check, CircleAlert, ExternalLink, FolderKanban, Info, LockKeyhole, Search, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { ActivityTransaction, Allocation, AllocationDetails, ApprovalQueueItem, TreasuryActivity, TreasuryOverview, apiGet, asBigInt, formatDate, formatMoney } from "../lib/api";
@@ -8,7 +8,30 @@ import { AppShell, ConnectWalletPanel, UserChip } from "./navigation";
 import { useWallet } from "../lib/wallet";
 
 export function Header({ title, subtitle }: { title: string; subtitle: string }) {
-  return <div className="topbar"><div><div className="eyebrow">Asgard / Treasury control</div><h1>{title}</h1><p className="subtitle">{subtitle}</p></div><div className="header-actions"><div className="search-pill"><span>⌕</span><span>Search transactions, budgets, or people…</span><kbd>⌘ K</kbd></div><UserChip /></div></div>;
+  const [query, setQuery] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [results, setResults] = useState<Array<{ label: string; detail: string; href: string }>>([]);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") { event.preventDefault(); document.getElementById("workspace-search")?.focus(); }
+      if (event.key === "Escape") setSearchOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  useEffect(() => {
+    if (!query.trim()) { setResults([]); return; }
+    const controller = new AbortController();
+    Promise.all([apiGet<TreasuryOverview>("/api/v1/treasury", controller.signal), apiGet<TreasuryActivity>("/api/v1/activity", controller.signal)]).then(([treasury, activity]) => {
+      const value = query.toLowerCase();
+      setResults([
+        ...treasury.allocations.filter((item) => `${item.name} ${item.description || ""}`.toLowerCase().includes(value)).map((item) => ({ label: item.name, detail: "Budget allocation", href: `/allocations?id=${item.id}` })),
+        ...activity.transactions.filter((item) => `${item.purpose} ${item.recipientName || ""} ${item.allocationName || ""}`.toLowerCase().includes(value)).map((item) => ({ label: item.purpose, detail: `${item.recipientName || "Payment"} · ${item.status}`, href: "/activity" })),
+      ].slice(0, 8));
+    }).catch(() => setResults([]));
+    return () => controller.abort();
+  }, [query]);
+  return <div className="topbar"><div><div className="eyebrow">Asgard / Treasury control</div><h1>{title}</h1><p className="subtitle">{subtitle}</p></div><div className="header-actions"><div className="search-wrap"><Search size={16} /><input id="workspace-search" value={query} onFocus={() => setSearchOpen(true)} onChange={(event) => setQuery(event.target.value)} onBlur={() => window.setTimeout(() => setSearchOpen(false), 180)} placeholder="Search budgets or payments" aria-label="Search budgets or payments" /><kbd>⌘ K</kbd>{searchOpen && query.trim() && <div className="search-results">{results.length ? results.map((item, index) => <Link key={`${item.href}-${index}`} href={item.href} onClick={() => setSearchOpen(false)}><strong>{item.label}</strong><span>{item.detail}</span></Link>) : <p>No matching budgets or payments</p>}</div>}</div><UserChip /></div></div>;
 }
 
 export function LoadingPanel({ label = "Loading live treasury state…" }: { label?: string }) {
@@ -63,7 +86,7 @@ function TransactionList({ transactions, decimals, code }: { transactions: Activ
 
 function PolicyPanel({ allocations, details }: { allocations: Allocation[]; details: AllocationDetails | null }) {
   const protectedCount = allocations.filter((allocation) => asBigInt(allocation.protectedReserveFloor) > 0n).length;
-  return <div className="panel panel-pad policy-panel"><div className="panel-heading"><div><h2>Policy guardrails</h2><p>{details ? `${details.allocation.name} · policy v${details.policy?.version ?? "not configured"}` : "Persisted controls protecting every allocation"}</p></div><Sparkles size={22} color="#d5a6ff" /></div>{details?.policy ? <div className="policy-list"><div className="policy-item"><Check size={16} /><span>Single-payment limit is {formatMoney(details.policy.maxSinglePaymentAmount, 7, "USDC")}.</span></div><div className="policy-item"><Check size={16} /><span>{details.policy.requiresApproval ? "Human approval is required before settlement." : "Approval is not required by this allocation."}</span></div><div className="policy-item"><Check size={16} /><span>{details.policy.enforceReserveFloor ? "Protected reserve floor is enforced on-chain." : "Protected reserve floor enforcement is disabled."}</span></div></div> : <div className="empty-state">Select an allocation to inspect its policy configuration. {allocations.length} allocation{allocations.length === 1 ? "" : "s"} loaded; {protectedCount} protect a reserve floor.</div>}</div>;
+  return <div className="panel panel-pad policy-panel"><div className="panel-heading"><div><h2>Policy guardrails</h2><p>{details ? `${details.allocation.name} · policy v${details.policy?.version ?? "not configured"}` : "Persisted controls protecting every allocation"}</p></div><ShieldCheck size={22} color="#d5a6ff" /></div>{details?.policy ? <div className="policy-list"><div className="policy-item"><Check size={16} /><span>Single-payment limit is {formatMoney(details.policy.maxSinglePaymentAmount, 7, "USDC")}.</span></div><div className="policy-item"><Check size={16} /><span>{details.policy.requiresApproval ? "Human approval is required before settlement." : "Approval is not required by this allocation."}</span></div><div className="policy-item"><Check size={16} /><span>{details.policy.enforceReserveFloor ? "Protected reserve floor is enforced on-chain." : "Protected reserve floor enforcement is disabled."}</span></div></div> : <div className="empty-state">Select an allocation to inspect its policy configuration. {allocations.length} allocation{allocations.length === 1 ? "" : "s"} loaded; {protectedCount} protect a reserve floor.</div>}</div>;
 }
 
 export function OverviewPage() {
@@ -96,7 +119,7 @@ export function OverviewPage() {
   }, [ready, address]);
   return <AppShell><Header title="Good day Admin" subtitle="Your treasury overview, reconciled from Asgard’s live API state." />{error ? <ErrorPanel message={error} onRetry={() => setRetry((value) => value + 1)} /> : !overview || !activity ? <LoadingPanel /> : <>
     <section className="kpi-grid" aria-label="Treasury balances"><Kpi label="Total Treasury" value={overview.allocations.reduce((sum, item) => sum + asBigInt(item.limitAmount), 0n)} code={overview.asset.code} decimals={overview.asset.decimals} tone="primary" /><Kpi label="Available" value={overview.allocations.reduce((sum, item) => sum + allocationAvailable(item), 0n)} code={overview.asset.code} decimals={overview.asset.decimals} /><Kpi label="Reserved" value={overview.allocations.reduce((sum, item) => sum + asBigInt(item.reservedAmount), 0n)} code={overview.asset.code} decimals={overview.asset.decimals} /><Kpi label="Spent this month" value={overview.allocations.reduce((sum, item) => sum + asBigInt(item.spentAmount), 0n)} code={overview.asset.code} decimals={overview.asset.decimals} /></section>
-    <div className="overview-grid"><section className="panel panel-pad"><div className="panel-heading"><div><h2>Budget allocations</h2><p>Manage project and operational budgets</p></div><Link href="/allocations" className="button">+ New allocation</Link></div><div className="allocation-list">{overview.allocations.length ? overview.allocations.map((allocation) => <AllocationCard key={allocation.id} allocation={allocation} code={overview.asset.code} decimals={overview.asset.decimals} />) : <div className="empty-state">No allocations are configured for this treasury.</div>}</div></section><section className="panel panel-pad ai-panel"><div className="panel-heading"><div><h2>Asgard AI</h2><p>Treasury assistant</p></div><span className="online-dot">● Online</span></div><div className="assistant-bubble">{address ? "Wallet connected. I’m ready to explain payment policy, budget impact, and settlement evidence." : "Connect a wallet to unlock approval-aware treasury actions and settlement review."}</div>{address ? <div className="ai-checklist"><Check size={16} /><div><strong>Workspace ready</strong><p>Budget state is sourced from the live API.</p></div></div> : <ConnectWalletPanel title="Connect for live actions" description="Your wallet becomes the workspace identity for approvals and settlements." />}<Link href="/approvals" className="button full-button">Review approvals <ArrowUpRight size={14} /></Link></section></div>
+    <div className="overview-grid"><section className="panel panel-pad"><div className="panel-heading"><div><h2>Budget allocations</h2><p>Manage project and operational budgets</p></div><Link href="/allocations" className="button">+ New allocation</Link></div><div className="allocation-list">{overview.allocations.length ? overview.allocations.map((allocation) => <AllocationCard key={allocation.id} allocation={allocation} code={overview.asset.code} decimals={overview.asset.decimals} />) : <div className="empty-state">No allocations are configured for this treasury.</div>}</div></section><section className="panel panel-pad ai-panel"><div className="panel-heading"><div><h2>Payment controls</h2><p>Review policy and settlement readiness</p></div><ShieldCheck size={21} color="#87efcd" /></div><div className="control-summary"><span className="control-summary-icon"><LockKeyhole size={18} /></span><div><strong>{selectedDetails?.allocation.name || "Treasury policy"}</strong><p>{selectedDetails?.policy ? `Single payment limit: ${formatMoney(selectedDetails.policy.maxSinglePaymentAmount, overview.asset.decimals, overview.asset.code)}` : "Select an allocation to inspect its policy"}</p></div></div><div className="control-checks"><span><Check size={15} /> {selectedDetails?.policy?.requiresApproval ? "Human approval required" : "Approval policy from configured allocation"}</span><span><Check size={15} /> {overview.allocations.length} active budget allocations</span><span><Check size={15} /> {address ? `${approvals?.length ?? 0} requests awaiting review` : "Connect a wallet to review requests"}</span></div><Link href="/approvals" className="button full-button">Review approvals <ArrowUpRight size={14} /></Link></section></div>
     <div className="overview-lower"><section className="panel panel-pad"><div className="panel-heading"><div><h2>Transaction activity</h2><p>Amounts grouped from persisted payment requests</p></div></div><ActivityChart activity={activity} decimals={overview.asset.decimals} code={overview.asset.code} /></section><section className="panel panel-pad"><div className="panel-heading"><div><h2>Pending payment review</h2><p>{address ? `${approvals?.length ?? 0} request${approvals?.length === 1 ? "" : "s"} need attention` : "Connect a wallet to review requests"}</p></div><Link href="/activity" className="button secondary">View all <ArrowUpRight size={14} /></Link></div>{address ? <TransactionList transactions={activity.transactions} decimals={overview.asset.decimals} code={overview.asset.code} /> : <ConnectWalletPanel />}</section></div>
   </>}</AppShell>;
 }
