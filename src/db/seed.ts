@@ -118,7 +118,7 @@ async function seed(): Promise<void> {
       ) VALUES
         ($1, $4, 'alpha', 'Project Alpha', 'Arcadia Corp development budget', $5, 0, $6, $7, 'active', 1),
         ($2, $4, 'beta', 'Project Beta', 'Lumos Labs project budget', $8, 0, $9, $10, 'active', 2),
-        ($3, $4, 'payroll', 'Payroll Reserve', 'Monthly salaries and benefits', $11, $11, 0, 0, 'active', 3)
+        ($3, $4, 'payroll', 'Payroll Reserve', 'Monthly salaries and benefits', $11, 0, 0, 0, 'active', 3)
       ON CONFLICT (treasury_id, allocation_key) DO UPDATE SET
         name = EXCLUDED.name,
         description = EXCLUDED.description,
