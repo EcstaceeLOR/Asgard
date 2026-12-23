@@ -24,7 +24,7 @@ body {
     radial-gradient(circle at 85% 5%, rgba(105, 58, 218, 0.12), transparent 28rem),
     var(--ink);
   color: #f7f5ff;
-  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family: "DM Sans Variable", ui-sans-serif, system-ui, sans-serif;
 }
 
 button, a, input { font: inherit; }
@@ -160,9 +160,9 @@ h3 { font-size: 15px; }
 .hash-link { display: inline-flex; align-items: center; gap: 4px; color: #c29dff; text-decoration: underline; text-underline-offset: 3px; }
 code { color: #d6b4ff; font-size: 10px; }
 .sidebar { position: sticky; top: 0; height: 100vh; overflow: hidden; background: linear-gradient(180deg, rgba(10, 8, 28, .98), rgba(10, 8, 28, .92)); }
-.sidebar::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 220px; background: url('/asgard-mountains-reference.png') bottom center / 100% auto no-repeat; opacity: .95; pointer-events: none; }
+.sidebar::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 300px; background: url('/asgard-waves.svg') bottom center / 100% auto no-repeat; opacity: .93; pointer-events: none; }
 .sidebar > * { position: relative; z-index: 1; }
-.sidebar::after { height: 230px; background: url('/asgard-waves.svg') bottom center / 100% 100% no-repeat; opacity: .72; }
+.sidebar::after { height: 300px; }
 .brand { display: block; height: 82px; padding: 1px 3px 18px; }
 .brand img { width: min(100%, 204px); height: 60px; object-fit: contain; object-position: left center; display: block; }
 .org-switcher { position: relative; z-index: 2; display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; background: rgba(14, 12, 38, .86); border-color: rgba(160, 111, 255, .45); }
@@ -171,6 +171,9 @@ code { color: #d6b4ff; font-size: 10px; }
 .nav-link { min-height: 44px; padding: 10px 12px; font-size: 13px; }
 .nav-link span { line-height: 1.25; }
 .org-switcher { margin-top: auto; margin-bottom: 4px; }
+.workspace-name-form { display: flex; align-items: end; gap: 10px; margin: 18px 0 8px; }
+.workspace-name-form .field { flex: 1; font-size: 13px; }
+.workspace-name-hint { color: var(--muted); font-size: 12px; line-height: 1.5; margin-bottom: 18px; }
 .header-actions { display: flex; align-items: center; gap: 12px; }
 .search-pill { display: flex; align-items: center; gap: 9px; color: #aaa4c9; border: 1px solid var(--line); background: rgba(19, 16, 48, .7); border-radius: 13px; padding: 10px 12px; font-size: 12px; min-width: 270px; }
 .search-pill span:first-child { font-size: 19px; color: #d4b8ff; }
@@ -257,3 +260,31 @@ code { color: #d6b4ff; font-size: 10px; }
   .queue-item { align-items: flex-start; flex-direction: column; }
   .queue-item > div:last-child { text-align: left; }
 }
+
+/* Product type and spacing scale */
+body { font-size: 14px; line-height: 1.5; }
+h1, h2, h3, .brand, .kpi-value, .report-number { font-family: "Plus Jakarta Sans Variable", "DM Sans Variable", sans-serif; }
+h1 { font-size: clamp(31px, 3.2vw, 44px); font-weight: 720; letter-spacing: -.055em; line-height: 1.15; }
+h2 { font-size: 18px; font-weight: 700; letter-spacing: -.025em; }
+h3 { font-size: 15px; font-weight: 690; }
+.eyebrow { font-size: 10px; letter-spacing: .19em; }
+.subtitle { font-size: 15px; line-height: 1.55; }
+.nav-link { font-size: 13px; font-weight: 570; }
+.nav-link.active { font-weight: 720; }
+.org-switcher { min-height: 66px; transition: border-color .2s ease, background .2s ease; }
+.org-switcher:hover { border-color: #ad72ff; background: rgba(40, 23, 85, .95); }
+.org-switcher strong { font-family: "Plus Jakarta Sans Variable", sans-serif; font-size: 13px; letter-spacing: -.015em; }
+.org-switcher span { font-size: 11px; }
+.brand { height: 90px; }
+.brand img { width: 208px; height: 64px; }
+.panel-heading p, .allocation-row p, .allocation-amount span, .transaction-row span, .field, .settings-row { font-size: 12px; }
+.panel-heading h2 { font-size: 19px; }
+.kpi-label { font-size: 13px; }
+.kpi-value { font-size: 24px; font-weight: 750; }
+.kpi-primary .kpi-value { font-size: clamp(28px, 2.4vw, 36px); }
+.kpi-meta { font-size: 11px; }
+.allocation-row strong, .allocation-amount strong { font-size: 13px; }
+.transaction-row strong { font-size: 13px; }
+.button, .wallet-button { font-size: 12px; }
+.input { font-size: 14px; }
+@media (max-width: 760px) { .workspace-name-form { align-items: stretch; flex-direction: column; } }

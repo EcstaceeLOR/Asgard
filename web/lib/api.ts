@@ -139,9 +139,9 @@ export function currentActorId(): string {
 
 async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
-  headers.set("content-type", "application/json");
+  if (init.body != null) headers.set("content-type", "application/json");
   const actor = currentActorId();
-  if (actor) headers.set("x-user-id", actor);
+  if (actor && (init.method || "GET") !== "GET") headers.set("x-user-id", actor);
   const response = await fetch(path, { ...init, headers, cache: "no-store" });
   const raw = await response.text();
   let payload: ApiEnvelope<T> | { error?: { message?: string } } | null = null;
@@ -150,13 +150,23 @@ async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
     catch { throw new Error(`The API returned an invalid response (${response.status})`); }
   }
   if (!response.ok || !payload || !("data" in payload)) {
-    throw new Error(payload && "error" in payload && payload.error?.message ? payload.error.message : `Request failed (${response.status})`);
+    throw new Error(payload && "error" in payload && payload.error?.message ? payload.error.message : `Could not load ${path} (HTTP ${response.status})`);
   }
   return payload.data;
 }
 
 export async function apiGet<T>(path: string, signal?: AbortSignal): Promise<T> {
-  return apiRequest<T>(path, { signal });
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try { return await apiRequest<T>(path, { signal }); }
+    catch (error) {
+      if (signal?.aborted || attempt === 2 || !(error instanceof Error) || !/HTTP (204|502|503|504)\)/.test(error.message)) throw error;
+      await new Promise<void>((resolve, reject) => {
+        const timer = window.setTimeout(resolve, 350 * (attempt + 1));
+        signal?.addEventListener("abort", () => { window.clearTimeout(timer); reject(new DOMException("Aborted", "AbortError")); }, { once: true });
+      });
+    }
+  }
+  throw new Error(`Could not load ${path}`);
 }
 
 export async function apiPost<T>(path: string, body: unknown): Promise<T> {

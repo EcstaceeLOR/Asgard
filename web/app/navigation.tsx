@@ -7,6 +7,7 @@ import { useState } from "react";
 import { useWallet } from "../lib/wallet";
 import { apiGet, TreasuryOverview } from "../lib/api";
 import { useEffect } from "react";
+import { getWorkspaceName, WORKSPACE_NAME_EVENT } from "../lib/workspace-name";
 
 const items = [
   { href: "/", label: "Dashboard", icon: LayoutDashboard },
@@ -53,14 +54,22 @@ export function WalletModal({ onClose }: { onClose: () => void }) {
 export function AppShell({ children }: { children: React.ReactNode }) {
   const [open, setOpen] = useState(false);
   const [workspace, setWorkspace] = useState<TreasuryOverview["treasury"] | null>(null);
+  const [displayName, setDisplayName] = useState("");
+  useEffect(() => {
+    const refresh = () => setDisplayName(getWorkspaceName());
+    refresh();
+    window.addEventListener(WORKSPACE_NAME_EVENT, refresh);
+    window.addEventListener("storage", refresh);
+    return () => { window.removeEventListener(WORKSPACE_NAME_EVENT, refresh); window.removeEventListener("storage", refresh); };
+  }, []);
   useEffect(() => {
     const controller = new AbortController();
     apiGet<TreasuryOverview>("/api/v1/treasury", controller.signal).then((data) => setWorkspace(data.treasury)).catch(() => setWorkspace(null));
     return () => controller.abort();
   }, []);
-  const workspaceName = workspace?.name || "Treasury workspace";
+  const workspaceName = displayName || (workspace?.name && !/novaworks/i.test(workspace.name) ? workspace.name : "Your treasury");
   const networkLabel = workspace ? `Business · Stellar ${workspace.network}` : "Connect to load workspace";
-  return <div className="shell-grid"><aside className="sidebar"><Brand /><NavLinks /><div className="org-switcher"><div><strong>{workspaceName}</strong><span>{networkLabel}</span></div><span className="org-chevron">⌄</span></div></aside><main className="main-content"><div className="mobile-nav"><Brand /><button className="button secondary" onClick={() => setOpen((value) => !value)} aria-label={open ? "Close navigation" : "Open navigation"}>{open ? <X size={17} /> : <Menu size={17} />}</button></div>{open && <div className="panel panel-pad mobile-menu"><NavLinks onNavigate={() => setOpen(false)} /></div>}{children}</main></div>;
+  return <div className="shell-grid"><aside className="sidebar"><Brand /><NavLinks /><Link href="/settings" className="org-switcher" title="Set your workspace name"><div><strong>{workspaceName}</strong><span>{networkLabel}</span></div><span className="org-chevron">⌄</span></Link></aside><main className="main-content"><div className="mobile-nav"><Brand /><button className="button secondary" onClick={() => setOpen((value) => !value)} aria-label={open ? "Close navigation" : "Open navigation"}>{open ? <X size={17} /> : <Menu size={17} />}</button></div>{open && <div className="panel panel-pad mobile-menu"><NavLinks onNavigate={() => setOpen(false)} /></div>}{children}</main></div>;
 }
 
 export function UserChip() {

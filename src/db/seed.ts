@@ -39,7 +39,7 @@ async function seed(): Promise<void> {
       INSERT INTO organizations (id, name, slug)
       VALUES ($1, $2, $3)
       ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name, updated_at = now()
-    `, [ids.organization, "NovaWorks Ltd.", "novaworks"]);
+    `, [ids.organization, "Asgard Workspace", "asgard-workspace"]);
 
     await client.query(`
       INSERT INTO treasury_accounts (
@@ -54,7 +54,7 @@ async function seed(): Promise<void> {
     `, [
       ids.treasury,
       ids.organization,
-      "NovaWorks Treasury",
+      "Asgard Treasury",
       deterministicStellarPublicKey(1),
       config.stellarNetwork,
       null,
@@ -177,7 +177,7 @@ async function seed(): Promise<void> {
     `, [ids.organization, ids.treasury, JSON.stringify({ version: "foundation-v1", deterministic: true })]);
 
     await client.query("COMMIT");
-    console.log("Seeded NovaWorks treasury, allocations, policies, recipients, and users");
+    console.log("Seeded Asgard treasury, allocations, policies, recipients, and users");
   } catch (error) {
     await client.query("ROLLBACK");
     throw error;
