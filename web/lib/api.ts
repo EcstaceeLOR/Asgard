@@ -117,11 +117,17 @@ export interface AuditRecord {
   occurredAt: string;
 }
 
-const configuredActor = process.env.NEXT_PUBLIC_ASGARD_USER_ID || "";
+export interface WalletSession {
+  actorId: string;
+  organizationId: string;
+  displayName: string;
+  role: "requester" | "approver" | "admin";
+  walletAddress: string;
+}
 
 export function currentActorId(): string {
-  if (typeof window !== "undefined") return window.localStorage.getItem("asgard.actorId") || configuredActor;
-  return configuredActor;
+  if (typeof window !== "undefined") return window.localStorage.getItem("asgard.actorId") || "";
+  return "";
 }
 
 async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -130,9 +136,14 @@ async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   const actor = currentActorId();
   if (actor) headers.set("x-user-id", actor);
   const response = await fetch(path, { ...init, headers, cache: "no-store" });
-  const payload = await response.json() as ApiEnvelope<T> | { error?: { message?: string } };
-  if (!response.ok || !("data" in payload)) {
-    throw new Error("error" in payload && payload.error?.message ? payload.error.message : `Request failed (${response.status})`);
+  const raw = await response.text();
+  let payload: ApiEnvelope<T> | { error?: { message?: string } } | null = null;
+  if (raw.trim()) {
+    try { payload = JSON.parse(raw) as ApiEnvelope<T> | { error?: { message?: string } }; }
+    catch { throw new Error(`The API returned an invalid response (${response.status})`); }
+  }
+  if (!response.ok || !payload || !("data" in payload)) {
+    throw new Error(payload && "error" in payload && payload.error?.message ? payload.error.message : `Request failed (${response.status})`);
   }
   return payload.data;
 }
@@ -143,6 +154,10 @@ export async function apiGet<T>(path: string, signal?: AbortSignal): Promise<T> 
 
 export async function apiPost<T>(path: string, body: unknown): Promise<T> {
   return apiRequest<T>(path, { method: "POST", body: JSON.stringify(body) });
+}
+
+export async function connectWalletSession(walletAddress: string): Promise<WalletSession> {
+  return apiPost<WalletSession>("/api/v1/session/connect", { walletAddress });
 }
 
 export function asBigInt(value: string | number | bigint): bigint {

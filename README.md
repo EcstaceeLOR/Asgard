@@ -212,11 +212,14 @@ The frontend is a separate Vercel project rooted at `web/`:
 cd web
 vercel link
 vercel env add ASGARD_API_ORIGIN production
-vercel env add NEXT_PUBLIC_ASGARD_USER_ID production
 vercel --prod
 ```
 
-`ASGARD_API_ORIGIN` must be the HTTPS URL of the deployed Asgard API; do not deploy production with the localhost default. `NEXT_PUBLIC_ASGARD_USER_ID` is only a local workflow fallback and must be replaced by real authentication before exposing mutation routes publicly. The Vercel project configuration lives in `web/vercel.json`.
+`ASGARD_API_ORIGIN` must be the HTTPS URL of the deployed Asgard API; do not deploy production with the localhost default. Production identity is established by the connected Stellar wallet; no user ID is hardcoded into the browser bundle. The Vercel project configuration lives in `web/vercel.json`.
+
+### Wallet sessions
+
+The web application supports Freighter, xBull, LOBSTR, and Albedo browser wallet adapters, plus a validated public-address fallback for compatible wallets. A connection reads only the public key, creates or resumes the corresponding workspace session at `POST /api/v1/session/connect`, and stores the returned actor ID in browser storage. Asgard never receives or stores a secret key. Protected approval, reservation, audit, and payment routes remain unavailable until a wallet session is connected.
 
 The API can run on any container host that supports Node 22. The repository includes a production `Dockerfile`; it listens on `PORT` and exposes `/healthz` for process liveness and `/readyz` for PostgreSQL readiness. Set `ASGARD_WEB_ORIGIN` to the exact HTTPS Vercel origin so browser preflight requests are accepted without enabling wildcard CORS. Run migrations as a release step before starting the API:
 

@@ -31,6 +31,7 @@ export interface ApiServerDependencies {
 
 const MAX_BODY_BYTES = 1_048_576;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const STELLAR_PUBLIC_KEY_PATTERN = /^G[A-Z2-7]{55}$/;
 
 async function readJsonBody(request: IncomingMessage): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];
@@ -159,6 +160,17 @@ export function createApiServer(dependencies: ApiServerDependencies): Server {
       if (request.method === "GET" && requestUrl.pathname === "/api/v1/treasury") {
         const treasury = await dependencies.treasuryRepository.getOverview();
         sendJson(response, 200, successResponse(treasury, requestId), requestId);
+        return;
+      }
+
+      if (request.method === "POST" && requestUrl.pathname === "/api/v1/session/connect") {
+        const body = await readJsonBody(request);
+        const walletAddress = requiredString(body, "walletAddress");
+        if (!STELLAR_PUBLIC_KEY_PATTERN.test(walletAddress)) {
+          throw new ApiError(400, "INVALID_INPUT", "walletAddress must be a valid Stellar public key");
+        }
+        const session = await dependencies.treasuryRepository.connectWallet(walletAddress);
+        sendJson(response, 200, successResponse(session, requestId), requestId);
         return;
       }
 

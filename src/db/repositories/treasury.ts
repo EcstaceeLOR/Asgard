@@ -43,6 +43,14 @@ export interface TreasuryActivity {
   months: ActivityMonth[];
 }
 
+export interface WalletSession {
+  actorId: string;
+  organizationId: string;
+  displayName: string;
+  role: "requester" | "approver" | "admin";
+  walletAddress: string;
+}
+
 interface TreasuryRow {
   id: string;
   organization_id: string;
@@ -119,6 +127,43 @@ function mapAllocation(row: AllocationRow): Allocation {
 
 export class TreasuryRepository {
   constructor(private readonly pool: Pool) {}
+
+  async connectWallet(walletAddress: string): Promise<WalletSession> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const treasury = await client.query<{ organization_id: string }>(`
+        SELECT organization_id
+        FROM treasury_accounts
+        WHERE status = 'active'
+        ORDER BY created_at ASC
+        LIMIT 1
+      `);
+      const organizationId = treasury.rows[0]?.organization_id;
+      if (!organizationId) throw new Error("No active treasury has been configured");
+
+      const existing = await client.query<{ id: string; organization_id: string; display_name: string; role: "requester" | "approver" | "admin" }>(`
+        SELECT id, organization_id, display_name, role
+        FROM users
+        WHERE wallet_address = $1
+        LIMIT 1
+      `, [walletAddress]);
+      const displayName = `Admin · ${walletAddress.slice(0, 4)}…${walletAddress.slice(-4)}`;
+      const user = existing.rows[0] || (await client.query<{ id: string; organization_id: string; display_name: string; role: "admin" }>(`
+        INSERT INTO users (organization_id, email, display_name, role, wallet_address)
+        VALUES ($1, $2, $3, 'admin', $4)
+        RETURNING id, organization_id, display_name, role
+      `, [organizationId, `${walletAddress.toLowerCase()}@wallet.asgard`, displayName, walletAddress])).rows[0];
+      if (!user) throw new Error("Could not create wallet session");
+      await client.query("COMMIT");
+      return { actorId: user.id, organizationId: user.organization_id, displayName: user.display_name, role: user.role, walletAddress };
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
 
   async getOverview(): Promise<TreasuryOverview> {
     const treasuryResult = await this.pool.query<TreasuryRow>(`

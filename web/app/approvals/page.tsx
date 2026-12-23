@@ -3,13 +3,15 @@
 import { Check, CircleAlert, ExternalLink, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ApprovalQueueItem, apiGet, apiPost, asBigInt, formatDate, formatMoney } from "../../lib/api";
-import { AppShell } from "../navigation";
+import { AppShell, ConnectWalletPanel } from "../navigation";
+import { useWallet } from "../../lib/wallet";
 import { ErrorPanel, Header, LoadingPanel, StatusPill } from "../components";
 
 type PolicyResult = { outcome: string; checks?: Array<{ key: string; passed: boolean; message: string }> };
 const key = () => `approval-ui-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
 export default function ApprovalsPage() {
+  const { address, ready } = useWallet();
   const [items, setItems] = useState<ApprovalQueueItem[] | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -18,7 +20,7 @@ export default function ApprovalsPage() {
   async function load() {
     try { setItems(await apiGet<ApprovalQueueItem[]>("/api/v1/approvals")); setError(null); } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not load approvals"); }
   }
-  useEffect(() => { void load(); }, []);
+  useEffect(() => { if (ready && address) void load(); else if (ready) setItems([]); }, [ready, address]);
   async function decide(decision: "approved" | "rejected") {
     if (!selected) return;
     const reason = decision === "rejected" ? window.prompt("Reason for rejection") : null;
@@ -33,6 +35,8 @@ export default function ApprovalsPage() {
     if (!selected) return;
     try { await apiPost(`/api/v1/payment-requests/${selected.id}/settlement`, { idempotencyKey: key() }); setMessage("Settlement submitted."); await load(); } catch (reason) { setError(reason instanceof Error ? reason.message : "Settlement could not be submitted"); }
   }
+  if (!ready) return <AppShell><Header title="Payment approvals" subtitle="Review policy evidence and authorize eligible requests." /><LoadingPanel /></AppShell>;
+  if (!address) return <AppShell><Header title="Payment approvals" subtitle="Review policy evidence and authorize eligible requests." /><section className="panel panel-pad"><ConnectWalletPanel title="Connect to review approvals" description="Approvals are scoped to your connected Stellar wallet and its treasury role." /></section></AppShell>;
   if (!items && !error) return <AppShell><Header title="Payment approvals" subtitle="Review policy evidence and authorize eligible requests." /><LoadingPanel /></AppShell>;
   if (error && !items) return <AppShell><Header title="Payment approvals" subtitle="Review policy evidence and authorize eligible requests." /><ErrorPanel message={error} onRetry={() => void load()} /></AppShell>;
   const policy = selected?.policyResult as PolicyResult | null;

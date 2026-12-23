@@ -3,11 +3,12 @@
 import { ArrowUpRight, Check, CircleAlert, ExternalLink, FolderKanban, Info, LockKeyhole, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
-import { ActivityTransaction, Allocation, AllocationDetails, TreasuryActivity, TreasuryOverview, apiGet, asBigInt, formatDate, formatMoney } from "../lib/api";
-import { AppShell, UserChip } from "./navigation";
+import { ActivityTransaction, Allocation, AllocationDetails, ApprovalQueueItem, TreasuryActivity, TreasuryOverview, apiGet, asBigInt, formatDate, formatMoney } from "../lib/api";
+import { AppShell, ConnectWalletPanel, UserChip } from "./navigation";
+import { useWallet } from "../lib/wallet";
 
 export function Header({ title, subtitle }: { title: string; subtitle: string }) {
-  return <div className="topbar"><div><div className="eyebrow">Asgard / Treasury control</div><h1>{title}</h1><p className="subtitle">{subtitle}</p></div><UserChip /></div>;
+  return <div className="topbar"><div><div className="eyebrow">Asgard / Treasury control</div><h1>{title}</h1><p className="subtitle">{subtitle}</p></div><div className="header-actions"><div className="search-pill"><span>⌕</span><span>Search transactions, budgets, or people…</span><kbd>⌘ K</kbd></div><UserChip /></div></div>;
 }
 
 export function LoadingPanel({ label = "Loading live treasury state…" }: { label?: string }) {
@@ -15,7 +16,7 @@ export function LoadingPanel({ label = "Loading live treasury state…" }: { lab
 }
 
 export function ErrorPanel({ message, onRetry }: { message: string; onRetry: () => void }) {
-  return <div className="panel panel-pad empty-state error-state"><CircleAlert size={24} style={{ marginBottom: 8 }} /><p>{message}</p><button className="button secondary" style={{ marginTop: 14 }} onClick={onRetry}>Retry</button></div>;
+  return <div className="panel panel-pad error-state"><div className="error-icon"><CircleAlert size={21} /></div><div><strong>We couldn’t load this workspace</strong><p>{message}</p><button className="button secondary" style={{ marginTop: 14 }} onClick={onRetry}>Retry</button></div></div>;
 }
 
 export function StatusPill({ status }: { status: string }) {
@@ -71,6 +72,8 @@ export function OverviewPage() {
   const [selectedDetails, setSelectedDetails] = useState<AllocationDetails | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
+  const { address, ready } = useWallet();
+  const [approvals, setApprovals] = useState<ApprovalQueueItem[] | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     Promise.all([apiGet<TreasuryOverview>("/api/v1/treasury", controller.signal), apiGet<TreasuryActivity>("/api/v1/activity", controller.signal)])
@@ -85,10 +88,16 @@ export function OverviewPage() {
     apiGet<AllocationDetails>(`/api/v1/allocations/${first.id}`, controller.signal).then(setSelectedDetails).catch(() => setSelectedDetails(null));
     return () => controller.abort();
   }, [overview]);
-  return <AppShell><Header title="Good morning, team" subtitle="Your treasury overview, reconciled from Asgard's live API state." />{error ? <ErrorPanel message={error} onRetry={() => setRetry((value) => value + 1)} /> : !overview || !activity ? <LoadingPanel /> : <>
-    <section className="kpi-grid" aria-label="Treasury balances"><Kpi label="Allocated capacity" value={overview.allocations.reduce((sum, item) => sum + asBigInt(item.limitAmount), 0n)} code={overview.asset.code} decimals={overview.asset.decimals} tone="primary" /><Kpi label="Available" value={overview.allocations.reduce((sum, item) => sum + allocationAvailable(item), 0n)} code={overview.asset.code} decimals={overview.asset.decimals} /><Kpi label="Reserved" value={overview.allocations.reduce((sum, item) => sum + asBigInt(item.reservedAmount), 0n)} code={overview.asset.code} decimals={overview.asset.decimals} /><Kpi label="Spent" value={overview.allocations.reduce((sum, item) => sum + asBigInt(item.spentAmount), 0n)} code={overview.asset.code} decimals={overview.asset.decimals} /></section>
-    <div className="overview-grid"><section className="panel panel-pad"><div className="panel-heading"><div><h2>Budget allocations</h2><p>Live limits, commitments, and available capacity</p></div><Link href="/allocations" className="button">View allocations</Link></div><div className="allocation-list">{overview.allocations.length ? overview.allocations.map((allocation) => <AllocationCard key={allocation.id} allocation={allocation} code={overview.asset.code} decimals={overview.asset.decimals} />) : <div className="empty-state">No allocations are configured for this treasury.</div>}</div></section><PolicyPanel allocations={overview.allocations} details={selectedDetails} /></div>
-    <div className="overview-lower"><section className="panel panel-pad"><div className="panel-heading"><div><h2>Transaction activity</h2><p>Amounts grouped from persisted payment requests</p></div></div><ActivityChart activity={activity} decimals={overview.asset.decimals} code={overview.asset.code} /></section><section className="panel panel-pad"><div className="panel-heading"><div><h2>Recent transactions</h2><p>Nothing is shown unless the API has recorded it</p></div><Link href="/activity" className="button secondary">View activity</Link></div><TransactionList transactions={activity.transactions} decimals={overview.asset.decimals} code={overview.asset.code} /></section></div>
+  useEffect(() => {
+    if (!ready || !address) { setApprovals(null); return; }
+    const controller = new AbortController();
+    apiGet<ApprovalQueueItem[]>("/api/v1/approvals", controller.signal).then(setApprovals).catch(() => setApprovals([]));
+    return () => controller.abort();
+  }, [ready, address]);
+  return <AppShell><Header title="Good day Admin" subtitle="Your treasury overview, reconciled from Asgard’s live API state." />{error ? <ErrorPanel message={error} onRetry={() => setRetry((value) => value + 1)} /> : !overview || !activity ? <LoadingPanel /> : <>
+    <section className="kpi-grid" aria-label="Treasury balances"><Kpi label="Total Treasury" value={overview.allocations.reduce((sum, item) => sum + asBigInt(item.limitAmount), 0n)} code={overview.asset.code} decimals={overview.asset.decimals} tone="primary" /><Kpi label="Available" value={overview.allocations.reduce((sum, item) => sum + allocationAvailable(item), 0n)} code={overview.asset.code} decimals={overview.asset.decimals} /><Kpi label="Reserved" value={overview.allocations.reduce((sum, item) => sum + asBigInt(item.reservedAmount), 0n)} code={overview.asset.code} decimals={overview.asset.decimals} /><Kpi label="Spent this month" value={overview.allocations.reduce((sum, item) => sum + asBigInt(item.spentAmount), 0n)} code={overview.asset.code} decimals={overview.asset.decimals} /></section>
+    <div className="overview-grid"><section className="panel panel-pad"><div className="panel-heading"><div><h2>Budget allocations</h2><p>Manage project and operational budgets</p></div><Link href="/allocations" className="button">+ New allocation</Link></div><div className="allocation-list">{overview.allocations.length ? overview.allocations.map((allocation) => <AllocationCard key={allocation.id} allocation={allocation} code={overview.asset.code} decimals={overview.asset.decimals} />) : <div className="empty-state">No allocations are configured for this treasury.</div>}</div></section><section className="panel panel-pad ai-panel"><div className="panel-heading"><div><h2>Asgard AI</h2><p>Treasury assistant</p></div><span className="online-dot">● Online</span></div><div className="assistant-bubble">{address ? "Wallet connected. I’m ready to explain payment policy, budget impact, and settlement evidence." : "Connect a wallet to unlock approval-aware treasury actions and settlement review."}</div>{address ? <div className="ai-checklist"><Check size={16} /><div><strong>Workspace ready</strong><p>Budget state is sourced from the live API.</p></div></div> : <ConnectWalletPanel title="Connect for live actions" description="Your wallet becomes the workspace identity for approvals and settlements." />}<Link href="/approvals" className="button full-button">Review approvals <ArrowUpRight size={14} /></Link></section></div>
+    <div className="overview-lower"><section className="panel panel-pad"><div className="panel-heading"><div><h2>Transaction activity</h2><p>Amounts grouped from persisted payment requests</p></div></div><ActivityChart activity={activity} decimals={overview.asset.decimals} code={overview.asset.code} /></section><section className="panel panel-pad"><div className="panel-heading"><div><h2>Pending payment review</h2><p>{address ? `${approvals?.length ?? 0} request${approvals?.length === 1 ? "" : "s"} need attention` : "Connect a wallet to review requests"}</p></div><Link href="/activity" className="button secondary">View all <ArrowUpRight size={14} /></Link></div>{address ? <TransactionList transactions={activity.transactions} decimals={overview.asset.decimals} code={overview.asset.code} /> : <ConnectWalletPanel />}</section></div>
   </>}</AppShell>;
 }
 
