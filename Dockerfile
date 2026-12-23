@@ -18,6 +18,9 @@ ENV PORT=3000
 COPY package*.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=build /app/dist ./dist
+COPY scripts/deploy-soroban.mjs ./scripts/deploy-soroban.mjs
+COPY contracts/treasury/asgard_treasury.wasm ./contracts/treasury/asgard_treasury.wasm
+ENV SOROBAN_WASM_PATH=/app/contracts/treasury/asgard_treasury.wasm
 
 USER node
 EXPOSE 3000
