@@ -137,6 +137,20 @@ export function createApiServer(dependencies: ApiServerDependencies): Server {
         return;
       }
 
+      if (request.method === "GET" && requestUrl.pathname === "/api/v1/activity") {
+        const activity = await dependencies.treasuryRepository.getActivity();
+        sendJson(response, 200, successResponse(activity, requestId), requestId);
+        return;
+      }
+
+      const allocationDetailsMatch = requestUrl.pathname.match(/^\/api\/v1\/allocations\/([0-9a-f-]{36})$/i);
+      const allocationId = allocationDetailsMatch?.[1];
+      if (request.method === "GET" && allocationId) {
+        const details = await dependencies.treasuryRepository.getAllocationDetails(allocationId);
+        sendJson(response, 200, successResponse(details, requestId), requestId);
+        return;
+      }
+
       if (request.method === "POST" && requestUrl.pathname === "/api/v1/payment-requests") {
         const body = await readJsonBody(request);
         const result = await dependencies.paymentRequestService.create(actorId(request), {
