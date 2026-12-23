@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { randomUUID } from "node:crypto";
 import { URL } from "node:url";
+import { Keypair } from "@stellar/stellar-sdk";
 import { ApiError, isApiError } from "./errors.js";
 import { failureResponse, successResponse } from "./response.js";
 import type { TreasuryRepository } from "../db/repositories/treasury.js";
@@ -163,12 +164,51 @@ export function createApiServer(dependencies: ApiServerDependencies): Server {
         return;
       }
 
-      if (request.method === "POST" && requestUrl.pathname === "/api/v1/session/connect") {
+      if (request.method === "POST" && requestUrl.pathname === "/api/v1/session/challenge") {
         const body = await readJsonBody(request);
         const walletAddress = requiredString(body, "walletAddress");
         if (!STELLAR_PUBLIC_KEY_PATTERN.test(walletAddress)) {
           throw new ApiError(400, "INVALID_INPUT", "walletAddress must be a valid Stellar public key");
         }
+        const challengeId = randomUUID();
+        const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
+        const message = [
+          "Asgard wallet verification",
+          `Wallet: ${walletAddress}`,
+          `Challenge: ${challengeId}`,
+          `Expires: ${expiresAt.toISOString()}`,
+          "Sign this message to prove control of the wallet. This does not authorize a payment.",
+        ].join("\n");
+        const challenge = await dependencies.treasuryRepository.createWalletChallenge(challengeId, walletAddress, message, expiresAt);
+        sendJson(response, 200, successResponse(challenge, requestId), requestId);
+        return;
+      }
+
+      if (request.method === "POST" && requestUrl.pathname === "/api/v1/session/connect") {
+        const body = await readJsonBody(request);
+        const walletAddress = requiredString(body, "walletAddress");
+        const challengeId = requiredUuid(body, "challengeId");
+        const signature = requiredString(body, "signature");
+        if (!STELLAR_PUBLIC_KEY_PATTERN.test(walletAddress)) {
+          throw new ApiError(400, "INVALID_INPUT", "walletAddress must be a valid Stellar public key");
+        }
+        if (!/^[A-Za-z0-9+/]+={0,2}$/.test(signature)) {
+          throw new ApiError(400, "INVALID_INPUT", "signature must be a base64 Stellar message signature");
+        }
+        const message = await dependencies.treasuryRepository.getWalletChallenge(challengeId, walletAddress);
+        if (!message) throw new ApiError(401, "UNAUTHENTICATED", "Wallet challenge is invalid, expired, or already used");
+        let validSignature = false;
+        try {
+          const signatureBytes = Buffer.from(signature, "base64");
+          validSignature = signatureBytes.length === 64
+            && signatureBytes.toString("base64").replace(/=+$/, "") === signature.replace(/=+$/, "")
+            && Keypair.fromPublicKey(walletAddress).verifyMessage(message, signatureBytes);
+        } catch {
+          validSignature = false;
+        }
+        if (!validSignature) throw new ApiError(401, "UNAUTHENTICATED", "Wallet message signature could not be verified");
+        const consumedMessage = await dependencies.treasuryRepository.consumeWalletChallenge(challengeId, walletAddress);
+        if (consumedMessage !== message) throw new ApiError(401, "UNAUTHENTICATED", "Wallet challenge is invalid, expired, or already used");
         const session = await dependencies.treasuryRepository.connectWallet(walletAddress);
         sendJson(response, 200, successResponse(session, requestId), requestId);
         return;

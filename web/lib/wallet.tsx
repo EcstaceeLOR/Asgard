@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
-import { connectWalletSession, WalletSession } from "./api";
+import { connectWalletSession, createWalletChallenge, WalletSession } from "./api";
 
 type ProviderName = "freighter" | "xbull" | "lobstr" | "albedo" | "manual";
 type WalletContextValue = {
@@ -52,6 +52,37 @@ async function fromExtension(provider: ProviderName): Promise<string | null> {
   return null;
 }
 
+function extractSignature(value: unknown): string | null {
+  if (typeof value === "string" && /^[A-Za-z0-9+/]+={0,2}$/.test(value)) return value;
+  if (!value || typeof value !== "object") return null;
+  const record = value as Record<string, unknown>;
+  for (const key of ["signature", "signedMessage"]) {
+    const candidate = record[key];
+    if (typeof candidate === "string" && /^[A-Za-z0-9+/]+={0,2}$/.test(candidate)) return candidate;
+    if (candidate instanceof Uint8Array) return btoa(String.fromCharCode(...candidate));
+  }
+  return null;
+}
+
+async function signChallenge(provider: ProviderName, message: string): Promise<string> {
+  if (provider === "manual") throw new Error("A wallet that can sign Stellar messages is required to connect.");
+  const api = provider === "freighter" ? window.freighterApi : provider === "xbull" ? window.xBullSDK : provider === "lobstr" ? window.lobstr : window.albedo;
+  if (!api) throw new Error("The selected wallet is no longer available. Reconnect it and try again.");
+  const methods = provider === "freighter" ? ["signMessage", "requestSignMessage"] : ["signMessage", "requestSignMessage"];
+  for (const method of methods) {
+    const sign = api[method];
+    if (typeof sign !== "function") continue;
+    try {
+      const result = await sign({ message });
+      const signature = extractSignature(result);
+      if (signature) return signature;
+    } catch (error) {
+      if (error instanceof Error && /reject|cancel|declin/i.test(error.message)) throw new Error("Wallet signature was declined.");
+    }
+  }
+  throw new Error("This wallet does not expose Stellar SEP-53 message signing in this browser.");
+}
+
 export function WalletProvider({ children }: { children: React.ReactNode }) {
   const [address, setAddress] = useState<string | null>(null);
   const [provider, setProvider] = useState<ProviderName | null>(null);
@@ -75,7 +106,9 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     if (!walletAddress || !ADDRESS_PATTERN.test(walletAddress)) {
       throw new Error(selectedProvider === "manual" ? "Enter a valid Stellar public address." : "That wallet is not available in this browser. Install or unlock it, then try again.");
     }
-    const connectedSession = await connectWalletSession(walletAddress);
+    const challenge = await createWalletChallenge(walletAddress);
+    const signature = await signChallenge(selectedProvider, challenge.message);
+    const connectedSession = await connectWalletSession(walletAddress, challenge.challengeId, signature);
     setAddress(walletAddress);
     setProvider(selectedProvider);
     setSession(connectedSession);

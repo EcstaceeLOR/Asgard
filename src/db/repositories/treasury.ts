@@ -51,6 +51,13 @@ export interface WalletSession {
   walletAddress: string;
 }
 
+export interface WalletChallenge {
+  challengeId: string;
+  walletAddress: string;
+  message: string;
+  expiresAt: Date;
+}
+
 interface TreasuryRow {
   id: string;
   organization_id: string;
@@ -128,6 +135,35 @@ function mapAllocation(row: AllocationRow): Allocation {
 export class TreasuryRepository {
   constructor(private readonly pool: Pool) {}
 
+  async createWalletChallenge(challengeId: string, walletAddress: string, message: string, expiresAt: Date): Promise<WalletChallenge> {
+    const result = await this.pool.query<{ id: string; wallet_address: string; message: string; expires_at: Date }>(`
+      INSERT INTO wallet_auth_challenges (id, wallet_address, message, expires_at)
+      VALUES ($1, $2, $3, $4)
+      RETURNING id, wallet_address, message, expires_at
+    `, [challengeId, walletAddress, message, expiresAt]);
+    const challenge = result.rows[0];
+    if (!challenge) throw new Error("Could not create wallet challenge");
+    return { challengeId: challenge.id, walletAddress: challenge.wallet_address, message: challenge.message, expiresAt: challenge.expires_at };
+  }
+
+  async consumeWalletChallenge(challengeId: string, walletAddress: string): Promise<string | null> {
+    const result = await this.pool.query<{ message: string }>(`
+      UPDATE wallet_auth_challenges
+      SET consumed_at = now()
+      WHERE id = $1 AND wallet_address = $2 AND consumed_at IS NULL AND expires_at > now()
+      RETURNING message
+    `, [challengeId, walletAddress]);
+    return result.rows[0]?.message ?? null;
+  }
+
+  async getWalletChallenge(challengeId: string, walletAddress: string): Promise<string | null> {
+    const result = await this.pool.query<{ message: string }>(`
+      SELECT message FROM wallet_auth_challenges
+      WHERE id = $1 AND wallet_address = $2 AND consumed_at IS NULL AND expires_at > now()
+    `, [challengeId, walletAddress]);
+    return result.rows[0]?.message ?? null;
+  }
+
   async connectWallet(walletAddress: string): Promise<WalletSession> {
     const client = await this.pool.connect();
     try {
@@ -148,10 +184,10 @@ export class TreasuryRepository {
         WHERE wallet_address = $1
         LIMIT 1
       `, [walletAddress]);
-      const displayName = `Admin · ${walletAddress.slice(0, 4)}…${walletAddress.slice(-4)}`;
-      const user = existing.rows[0] || (await client.query<{ id: string; organization_id: string; display_name: string; role: "admin" }>(`
-        INSERT INTO users (organization_id, email, display_name, role, wallet_address)
-        VALUES ($1, $2, $3, 'admin', $4)
+      const displayName = `Wallet · ${walletAddress.slice(0, 4)}…${walletAddress.slice(-4)}`;
+      const user = existing.rows[0] || (await client.query<{ id: string; organization_id: string; display_name: string; role: "requester" }>(`
+      INSERT INTO users (organization_id, email, display_name, role, wallet_address)
+        VALUES ($1, $2, $3, 'requester', $4)
         RETURNING id, organization_id, display_name, role
       `, [organizationId, `${walletAddress.toLowerCase()}@wallet.asgard`, displayName, walletAddress])).rows[0];
       if (!user) throw new Error("Could not create wallet session");

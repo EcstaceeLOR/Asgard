@@ -20,7 +20,7 @@ const items = [
 ];
 
 function Brand() {
-  return <Link href="/" className="brand" aria-label="Asgard dashboard"><img src="/asgard-brand-reference.png" alt="Asgard Treasury Intelligence" /></Link>;
+  return <Link href="/" className="brand" aria-label="Asgard dashboard"><img src="/asgard-wordmark.svg" alt="Asgard Treasury Intelligence" /></Link>;
 }
 
 function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
@@ -34,7 +34,6 @@ function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
 export function WalletModal({ onClose }: { onClose: () => void }) {
   const { connect } = useWallet();
   const [error, setError] = useState<string | null>(null);
-  const [manualAddress, setManualAddress] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const providers = [
     { key: "freighter" as const, name: "Freighter", detail: "Browser extension · Stellar native" },
@@ -48,7 +47,7 @@ export function WalletModal({ onClose }: { onClose: () => void }) {
     catch (reason) { setError(reason instanceof Error ? reason.message : "Wallet connection failed"); }
     finally { setBusy(null); }
   }
-  return <div className="modal-backdrop" role="presentation" onMouseDown={onClose}><section className="wallet-modal" role="dialog" aria-modal="true" aria-labelledby="wallet-title" onMouseDown={(event) => event.stopPropagation()}><div className="modal-heading"><div><div className="eyebrow">Asgard / Wallet</div><h2 id="wallet-title">Connect a Stellar wallet</h2><p>Use a wallet you control to identify this treasury workspace.</p></div><button className="icon-button" onClick={onClose} aria-label="Close wallet dialog"><X size={17} /></button></div><div className="wallet-options">{providers.map((item) => <button className="wallet-option" key={item.key} onClick={() => void handleConnect(item.key)} disabled={Boolean(busy)}><span className="wallet-option-icon"><Wallet size={17} /></span><span><strong>{item.name}</strong><small>{item.detail}</small></span><span className="wallet-connect-label">{busy === item.key ? "Connecting…" : "Connect"}</span></button>)}</div><div className="manual-connect"><div><strong>Use another compatible wallet</strong><p>Paste the public address after approving access in your wallet.</p></div><div className="manual-row"><input className="input" value={manualAddress} onChange={(event) => setManualAddress(event.target.value.toUpperCase())} placeholder="G... Stellar public address" aria-label="Stellar public address" /><button className="button" disabled={busy === "manual"} onClick={() => void handleConnect("manual", manualAddress)}>{busy === "manual" ? "Connecting…" : "Connect"}</button></div></div>{error && <div className="inline-error">{error}</div>}<p className="wallet-note">Asgard never asks for your secret key. Wallet signing stays in your wallet.</p></section></div>;
+  return <div className="modal-backdrop" role="presentation" onMouseDown={onClose}><section className="wallet-modal" role="dialog" aria-modal="true" aria-labelledby="wallet-title" onMouseDown={(event) => event.stopPropagation()}><div className="modal-heading"><div><div className="eyebrow">Asgard / Wallet</div><h2 id="wallet-title">Connect a Stellar wallet</h2><p>Choose a wallet to verify account ownership. It will ask you to sign a short Asgard login message; no funds or transaction permissions are requested.</p></div><button className="icon-button" onClick={onClose} aria-label="Close wallet dialog"><X size={17} /></button></div><div className="wallet-options">{providers.map((item) => <button className="wallet-option" key={item.key} onClick={() => void handleConnect(item.key)} disabled={Boolean(busy)}><span className="wallet-option-icon"><Wallet size={17} /></span><span><strong>{item.name}</strong><small>{item.detail}</small></span><span className="wallet-connect-label">{busy === item.key ? "Verifying…" : "Connect"}</span></button>)}</div>{error && <div className="inline-error">{error}</div>}<p className="wallet-note">Asgard never asks for your secret key. Message signing proves wallet ownership and does not authorize a payment.</p></section></div>;
 }
 
 export function AppShell({ children }: { children: React.ReactNode }) {

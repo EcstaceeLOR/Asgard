@@ -162,10 +162,15 @@ code { color: #d6b4ff; font-size: 10px; }
 .sidebar { position: sticky; top: 0; height: 100vh; overflow: hidden; background: linear-gradient(180deg, rgba(10, 8, 28, .98), rgba(10, 8, 28, .92)); }
 .sidebar::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 220px; background: url('/asgard-mountains-reference.png') bottom center / 100% auto no-repeat; opacity: .95; pointer-events: none; }
 .sidebar > * { position: relative; z-index: 1; }
-.brand { display: block; height: 76px; padding: 0 8px 20px; }
-.brand img { width: 180px; height: auto; display: block; border-radius: 7px; mix-blend-mode: screen; }
+.sidebar::after { height: 230px; background: url('/asgard-waves.svg') bottom center / 100% 100% no-repeat; opacity: .72; }
+.brand { display: block; height: 82px; padding: 1px 3px 18px; }
+.brand img { width: min(100%, 204px); height: 60px; object-fit: contain; object-position: left center; display: block; }
 .org-switcher { position: relative; z-index: 2; display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; background: rgba(14, 12, 38, .86); border-color: rgba(160, 111, 255, .45); }
 .org-chevron { color: #c9a8ff; font-size: 20px; }
+.nav-list { gap: 5px; }
+.nav-link { min-height: 44px; padding: 10px 12px; font-size: 13px; }
+.nav-link span { line-height: 1.25; }
+.org-switcher { margin-top: auto; margin-bottom: 4px; }
 .header-actions { display: flex; align-items: center; gap: 12px; }
 .search-pill { display: flex; align-items: center; gap: 9px; color: #aaa4c9; border: 1px solid var(--line); background: rgba(19, 16, 48, .7); border-radius: 13px; padding: 10px 12px; font-size: 12px; min-width: 270px; }
 .search-pill span:first-child { font-size: 19px; color: #d4b8ff; }

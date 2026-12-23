@@ -125,6 +125,13 @@ export interface WalletSession {
   walletAddress: string;
 }
 
+export interface WalletChallenge {
+  challengeId: string;
+  walletAddress: string;
+  message: string;
+  expiresAt: string;
+}
+
 export function currentActorId(): string {
   if (typeof window !== "undefined") return window.localStorage.getItem("asgard.actorId") || "";
   return "";
@@ -156,8 +163,12 @@ export async function apiPost<T>(path: string, body: unknown): Promise<T> {
   return apiRequest<T>(path, { method: "POST", body: JSON.stringify(body) });
 }
 
-export async function connectWalletSession(walletAddress: string): Promise<WalletSession> {
-  return apiPost<WalletSession>("/api/v1/session/connect", { walletAddress });
+export async function createWalletChallenge(walletAddress: string): Promise<WalletChallenge> {
+  return apiPost<WalletChallenge>("/api/v1/session/challenge", { walletAddress });
+}
+
+export async function connectWalletSession(walletAddress: string, challengeId: string, signature: string): Promise<WalletSession> {
+  return apiPost<WalletSession>("/api/v1/session/connect", { walletAddress, challengeId, signature });
 }
 
 export function asBigInt(value: string | number | bigint): bigint {

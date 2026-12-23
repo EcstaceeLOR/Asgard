@@ -219,7 +219,7 @@ vercel --prod
 
 ### Wallet sessions
 
-The web application supports Freighter, xBull, LOBSTR, and Albedo browser wallet adapters, plus a validated public-address fallback for compatible wallets. A connection reads only the public key, creates or resumes the corresponding workspace session at `POST /api/v1/session/connect`, and stores the returned actor ID in browser storage. Asgard never receives or stores a secret key. Protected approval, reservation, audit, and payment routes remain unavailable until a wallet session is connected.
+The web application supports SEP-53 signed-message verification for Freighter, xBull, LOBSTR, and Albedo wallet adapters. A connection requests a five-minute challenge at `POST /api/v1/session/challenge`; the wallet signs the displayed login message locally, and `POST /api/v1/session/connect` verifies the Ed25519 signature against the stated Stellar public key. Challenges are single-use and expire. New wallet identities receive the requester role; approval authority must be granted by an existing workspace administrator. Asgard never receives or stores a secret key.
 
 The API can run on any container host that supports Node 22. The repository includes a production `Dockerfile`; it listens on `PORT` and exposes `/healthz` for process liveness and `/readyz` for PostgreSQL readiness. Set `ASGARD_WEB_ORIGIN` to the exact HTTPS Vercel origin so browser preflight requests are accepted without enabling wildcard CORS. Run migrations as a release step before starting the API:
 

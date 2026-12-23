@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 58" fill="none">
+  <path d="M27 5c-2.2 0-4.2 1.2-5.3 3.1L7.5 32.8c-2.4 4.2.6 9.5 5.4 9.5h11.4c2.2 0 4.3-1.2 5.4-3.1l3.1-5.4-6.2-3.6-3.1 5.4H13L27 11.4l7.2 12.5 6.2-3.6-8.1-14A6.1 6.1 0 0 0 27 5Z" fill="#B36BFF"/>
+  <path d="m34.2 20.5 12 6.9c4.1 2.4 4.1 8.4 0 10.8l-8 4.6a6.1 6.1 0 0 1-6.2 0L12 31l3.6-6.2 20 11.5 7.2-4.2-12.1-7 3.5-6.1Z" fill="#8C4AF0"/>
+  <path d="m19.8 20.2 3.5-6.1 14.5 8.4-3.5 6.1-14.5-8.4Z" fill="#D8ACFF"/>
+  <text x="60" y="29" fill="#F9F7FF" font-family="Inter,Arial,sans-serif" font-size="25" font-weight="700" letter-spacing="-.8">Asgard</text>
+  <text x="61" y="45" fill="#C5BEDF" font-family="Inter,Arial,sans-serif" font-size="9.5" font-weight="500" letter-spacing="1.5">TREASURY INTELLIGENCE</text>
+</svg>
