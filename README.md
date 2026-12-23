@@ -102,17 +102,36 @@ The first vertical slice is complete only when it can demonstrate all of the fol
 
 ## Local development
 
-The repository is being initialized from the foundation upward. Setup commands will be added as the application and contract packages land. The eventual local workflow will include:
+Issue #2 provides the working foundation for the application and database. Run the following commands from the repository root:
 
 ```bash
-# install dependencies
-# start PostgreSQL and the application
-# deploy or connect to the Soroban Testnet contract
-# seed Alpha, Beta, Payroll Reserve, recipients, categories, and policies
-# run the end-to-end demo flow
+cp .env.example .env
+npm install
+docker compose up -d postgres
+npm run db:migrate
+npm run db:seed
+npm run dev
 ```
 
-Do not treat illustrative data from the design PDF as production state. Demo data must be seeded by the application and every settlement shown as complete must be backed by a real Testnet transaction.
+The foundation API exposes:
+
+- `GET /healthz` for service health
+- `GET /api/v1/treasury` for the active treasury, configured asset, and allocation snapshots
+- `GET /api/v1/allocations` for allocation snapshots
+
+Every response uses a stable JSON envelope with a request ID. Monetary values are stored in lossless base units and returned as strings or `bigint` values inside the application boundary. The API layer will be extended by the payment and settlement issues without moving financial authority out of Soroban.
+
+Run the foundation checks with:
+
+```bash
+npm run typecheck
+npm test
+npm run build
+```
+
+Do not treat illustrative data from the design PDF as production state. Seed data exists to make local development deterministic, and every settlement shown as complete must be backed by a real Testnet transaction.
+
+The seeded treasury and recipients use deterministic valid Stellar public keys. The seeded treasury has no Soroban contract ID until Issue #3 deploys and registers the real contract. Set `SOROBAN_CONTRACT_ID` in `.env` when the contract is available.
 
 ## Non-goals for the MVP
 
@@ -120,4 +139,4 @@ Cross-chain payments, bank integrations, voice commands, advanced forecasting, f
 
 ## Status
 
-The repository currently contains the product charter and the implementation backlog. The next work should follow Issue #1 in vertical slices, keeping the contract, API, UI, and integration evidence moving together.
+Issue #2 now provides the typed domain model, PostgreSQL schema and migration, deterministic seed data, environment validation, API conventions, and read-only treasury endpoints. The next work should follow Issues #3–#8 in vertical slices, keeping the contract, API, UI, and integration evidence moving together.
