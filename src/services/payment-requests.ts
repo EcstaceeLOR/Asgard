@@ -53,6 +53,7 @@ interface AllocationRow {
   allocation_key: string;
   name: string;
   description: string | null;
+  soroban_allocation_id: number | null;
   limit_amount: string;
   protected_reserve_floor: string;
   reserved_amount: string;
@@ -130,6 +131,7 @@ function toAllocation(row: AllocationRow): Allocation {
     key: row.allocation_key,
     name: row.name,
     description: row.description,
+    sorobanAllocationId: row.soroban_allocation_id,
     limitAmount: BigInt(row.limit_amount),
     protectedReserveFloor: BigInt(row.protected_reserve_floor),
     reservedAmount: BigInt(row.reserved_amount),
@@ -471,7 +473,7 @@ export class PaymentRequestService {
 
   private async getAllocation(client: PoolClient, allocationId: string): Promise<AllocationRow | null> {
     const result = await client.query<AllocationRow>(`
-      SELECT id, treasury_id, allocation_key, name, description,
+      SELECT id, treasury_id, allocation_key, name, description, soroban_allocation_id,
         limit_amount::text, protected_reserve_floor::text,
         reserved_amount::text, spent_amount::text, status
       FROM allocations WHERE id = $1

@@ -4,6 +4,7 @@ import type { StellarNetwork } from "../domain/types.js";
 
 const stellarPublicKey = z.string().regex(/^G[A-Z2-7]{55}$/, "must be a Stellar public key");
 const sorobanContractId = z.string().regex(/^C[A-Z2-7]{55}$/, "must be a Soroban contract ID");
+const stellarSecret = z.string().regex(/^S[A-Z2-7]{55}$/, "must be a Stellar secret key");
 
 const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -13,6 +14,7 @@ const envSchema = z.object({
   STELLAR_HORIZON_URL: z.string().url(),
   SOROBAN_RPC_URL: z.string().url(),
   SOROBAN_CONTRACT_ID: sorobanContractId,
+  STELLAR_SIGNER_SECRET: stellarSecret.optional().or(z.literal("")),
   TREASURY_ASSET_CODE: z.string().trim().min(1).max(12),
   TREASURY_ASSET_ISSUER: stellarPublicKey,
   TREASURY_ASSET_DECIMALS: z.coerce.number().int().min(0).max(7),
@@ -26,6 +28,7 @@ export interface AppConfig {
   stellarHorizonUrl: string;
   sorobanRpcUrl: string;
   sorobanContractId: string;
+  stellarSignerSecret: string | undefined;
   treasuryAsset: {
     code: string;
     issuer: string;
@@ -48,6 +51,7 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
     stellarHorizonUrl: parsed.data.STELLAR_HORIZON_URL,
     sorobanRpcUrl: parsed.data.SOROBAN_RPC_URL,
     sorobanContractId: parsed.data.SOROBAN_CONTRACT_ID,
+    stellarSignerSecret: parsed.data.STELLAR_SIGNER_SECRET || undefined,
     treasuryAsset: {
       code: parsed.data.TREASURY_ASSET_CODE,
       issuer: parsed.data.TREASURY_ASSET_ISSUER,

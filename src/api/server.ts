@@ -5,6 +5,7 @@ import { ApiError, isApiError } from "./errors.js";
 import { failureResponse, successResponse } from "./response.js";
 import type { TreasuryRepository } from "../db/repositories/treasury.js";
 import type { PaymentRequestService } from "../services/payment-requests.js";
+import type { SettlementService } from "../services/settlement.js";
 
 function sendJson(response: ServerResponse, statusCode: number, body: unknown, requestId: string): void {
   const payload = JSON.stringify(body, (_key, value: unknown) => (
@@ -21,6 +22,7 @@ function sendJson(response: ServerResponse, statusCode: number, body: unknown, r
 export interface ApiServerDependencies {
   treasuryRepository: TreasuryRepository;
   paymentRequestService: PaymentRequestService;
+  settlementService: SettlementService;
 }
 
 const MAX_BODY_BYTES = 1_048_576;
@@ -105,7 +107,7 @@ function actorId(request: IncomingMessage): string {
   return normalized;
 }
 
-function routeId(pathname: string, suffix: "/approval" | ""): string | null {
+function routeId(pathname: string, suffix: "/approval" | "/settlement" | ""): string | null {
   const prefix = "/api/v1/payment-requests/";
   if (!pathname.startsWith(prefix) || !pathname.endsWith(suffix)) return null;
   const id = pathname.slice(prefix.length, pathname.length - suffix.length);
@@ -154,6 +156,12 @@ export function createApiServer(dependencies: ApiServerDependencies): Server {
       }
 
       if (request.method === "GET") {
+        const settlementPaymentRequestId = routeId(requestUrl.pathname, "/settlement");
+        if (settlementPaymentRequestId) {
+          const settlement = await dependencies.settlementService.get(actorId(request), settlementPaymentRequestId);
+          sendJson(response, 200, successResponse({ settlement }, requestId), requestId);
+          return;
+        }
         const paymentRequestId = routeId(requestUrl.pathname, "");
         if (paymentRequestId) {
           const result = await dependencies.paymentRequestService.get(actorId(request), paymentRequestId);
@@ -163,6 +171,17 @@ export function createApiServer(dependencies: ApiServerDependencies): Server {
       }
 
       if (request.method === "POST") {
+        const settlementPaymentRequestId = routeId(requestUrl.pathname, "/settlement");
+        if (settlementPaymentRequestId) {
+          const body = await readJsonBody(request);
+          const settlement = await dependencies.settlementService.execute(
+            actorId(request),
+            settlementPaymentRequestId,
+            requiredString(body, "idempotencyKey"),
+          );
+          sendJson(response, settlement.idempotent ? 200 : 201, successResponse(settlement, requestId), requestId);
+          return;
+        }
         const paymentRequestId = routeId(requestUrl.pathname, "/approval");
         if (paymentRequestId) {
           const body = await readJsonBody(request);
