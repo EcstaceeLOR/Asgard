@@ -28,6 +28,8 @@ export interface TreasuryOverview {
     status: "active" | "paused";
   };
   asset: {
+    id: string;
+    treasuryId: string;
     code: string;
     decimals: number;
     issuer: string | null;
@@ -65,13 +67,82 @@ export interface TreasuryActivity {
   months: Array<{ month: string; settledAmount: string; committedAmount: string }>;
 }
 
-export async function apiGet<T>(path: string, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(path, { signal, cache: "no-store" });
+export interface ApprovalQueueItem {
+  id: string;
+  requestKey: string;
+  purpose: string;
+  amount: string;
+  status: string;
+  categoryKey: string;
+  allocationId: string | null;
+  allocationName: string | null;
+  recipientName: string;
+  assetCode: string;
+  assetDecimals: number;
+  requestedBy: string;
+  createdAt: string;
+  expiresAt: string | null;
+  policyResult: unknown;
+}
+
+export interface ReservationRecord {
+  id: string;
+  paymentRequestId: string;
+  requestKey: string;
+  purpose: string;
+  amount: string;
+  status: string;
+  paymentStatus: string;
+  allocationId: string;
+  allocationName: string;
+  recipientName: string;
+  assetCode: string;
+  assetDecimals: number;
+  sorobanReservationId: string | null;
+  reservedAt: string;
+  expiresAt: string | null;
+  releasedAt: string | null;
+  releaseReason: string | null;
+  transactionHash: string | null;
+}
+
+export interface AuditRecord {
+  id: string;
+  entityType: string;
+  entityId: string | null;
+  eventType: string;
+  source: string;
+  actorName: string | null;
+  payload: unknown;
+  occurredAt: string;
+}
+
+const configuredActor = process.env.NEXT_PUBLIC_ASGARD_USER_ID || "";
+
+export function currentActorId(): string {
+  if (typeof window !== "undefined") return window.localStorage.getItem("asgard.actorId") || configuredActor;
+  return configuredActor;
+}
+
+async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  headers.set("content-type", "application/json");
+  const actor = currentActorId();
+  if (actor) headers.set("x-user-id", actor);
+  const response = await fetch(path, { ...init, headers, cache: "no-store" });
   const payload = await response.json() as ApiEnvelope<T> | { error?: { message?: string } };
   if (!response.ok || !("data" in payload)) {
     throw new Error("error" in payload && payload.error?.message ? payload.error.message : `Request failed (${response.status})`);
   }
   return payload.data;
+}
+
+export async function apiGet<T>(path: string, signal?: AbortSignal): Promise<T> {
+  return apiRequest<T>(path, { signal });
+}
+
+export async function apiPost<T>(path: string, body: unknown): Promise<T> {
+  return apiRequest<T>(path, { method: "POST", body: JSON.stringify(body) });
 }
 
 export function asBigInt(value: string | number | bigint): bigint {
@@ -92,4 +163,12 @@ export function formatMoney(value: string | number | bigint, decimals: number, c
 
 export function formatDate(value: string): string {
   return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" }).format(new Date(value));
+}
+
+export function parseMoneyInput(value: string, decimals: number): string {
+  const normalized = value.trim();
+  if (!/^\d+(\.\d+)?$/.test(normalized)) throw new Error("Amount must be a positive decimal number");
+  const [whole, fraction = ""] = normalized.split(".");
+  if (fraction.length > decimals) throw new Error(`Amount supports up to ${decimals} decimal places`);
+  return (BigInt(whole) * 10n ** BigInt(decimals) + BigInt(fraction.padEnd(decimals, "0") || "0")).toString();
 }

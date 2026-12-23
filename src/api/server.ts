@@ -6,6 +6,7 @@ import { failureResponse, successResponse } from "./response.js";
 import type { TreasuryRepository } from "../db/repositories/treasury.js";
 import type { PaymentRequestService } from "../services/payment-requests.js";
 import type { SettlementService } from "../services/settlement.js";
+import type { WorkflowService } from "../services/workflows.js";
 
 function sendJson(response: ServerResponse, statusCode: number, body: unknown, requestId: string): void {
   const payload = JSON.stringify(body, (_key, value: unknown) => (
@@ -23,6 +24,7 @@ export interface ApiServerDependencies {
   treasuryRepository: TreasuryRepository;
   paymentRequestService: PaymentRequestService;
   settlementService: SettlementService;
+  workflowService: WorkflowService;
 }
 
 const MAX_BODY_BYTES = 1_048_576;
@@ -143,6 +145,25 @@ export function createApiServer(dependencies: ApiServerDependencies): Server {
         return;
       }
 
+      if (request.method === "GET" && requestUrl.pathname === "/api/v1/approvals") {
+        const approvals = await dependencies.workflowService.listApprovals(actorId(request));
+        sendJson(response, 200, successResponse(approvals, requestId), requestId);
+        return;
+      }
+
+      if (request.method === "GET" && requestUrl.pathname === "/api/v1/reservations") {
+        const status = requestUrl.searchParams.get("status") || undefined;
+        const reservations = await dependencies.workflowService.listReservations(actorId(request), status);
+        sendJson(response, 200, successResponse(reservations, requestId), requestId);
+        return;
+      }
+
+      if (request.method === "GET" && requestUrl.pathname === "/api/v1/audit") {
+        const audit = await dependencies.workflowService.listAudit(actorId(request));
+        sendJson(response, 200, successResponse(audit, requestId), requestId);
+        return;
+      }
+
       const allocationDetailsMatch = requestUrl.pathname.match(/^\/api\/v1\/allocations\/([0-9a-f-]{36})$/i);
       const allocationId = allocationDetailsMatch?.[1];
       if (request.method === "GET" && allocationId) {
@@ -185,6 +206,14 @@ export function createApiServer(dependencies: ApiServerDependencies): Server {
       }
 
       if (request.method === "POST") {
+        const reservationActionMatch = requestUrl.pathname.match(/^\/api\/v1\/reservations\/([0-9a-f-]{36})\/(cancel|expire)$/i);
+        const reservationId = reservationActionMatch?.[1];
+        const reservationAction = reservationActionMatch?.[2]?.toLowerCase();
+        if (reservationId && (reservationAction === "cancel" || reservationAction === "expire")) {
+          const reservation = await dependencies.workflowService.releaseReservation(actorId(request), reservationId, reservationAction);
+          sendJson(response, 200, successResponse({ reservation }, requestId), requestId);
+          return;
+        }
         const settlementPaymentRequestId = routeId(requestUrl.pathname, "/settlement");
         if (settlementPaymentRequestId) {
           const body = await readJsonBody(request);

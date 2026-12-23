@@ -314,6 +314,7 @@ export class PaymentRequestService {
         status,
         policyOutcome: evaluation.outcome,
         policyVersion: evaluation.policyVersion,
+        policy: evaluation,
       });
       await client.query("COMMIT");
       return { paymentRequest, evaluation, approval: null, idempotent: false };

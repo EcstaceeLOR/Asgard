@@ -89,6 +89,12 @@ export class SorobanContractAdapter implements SorobanSettlementAdapter {
     ]);
   }
 
+  expire(requestId: Uint8Array): Promise<StellarTransactionEvidence> {
+    return this.invoke("expire", [
+      nativeToScVal(requestId, { type: "bytes" }),
+    ]);
+  }
+
   fail(requestId: Uint8Array, reason: string): Promise<StellarTransactionEvidence> {
     return this.invoke("fail", [
       nativeToScVal(this.signer.publicKey(), { type: "address" }),

@@ -21,6 +21,7 @@ export interface SorobanSettlementAdapter {
   approve(requestId: Uint8Array): Promise<StellarTransactionEvidence>;
   settle(requestId: Uint8Array, settlementRef: Uint8Array): Promise<StellarTransactionEvidence>;
   cancel(requestId: Uint8Array): Promise<StellarTransactionEvidence>;
+  expire(requestId: Uint8Array): Promise<StellarTransactionEvidence>;
   fail(requestId: Uint8Array, reason: string): Promise<StellarTransactionEvidence>;
 }
 
