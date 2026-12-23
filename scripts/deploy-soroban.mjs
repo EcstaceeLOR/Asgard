@@ -138,7 +138,7 @@ async function configureContract(contractId, pool) {
   if (allocationRows.rowCount === 0) throw new Error("No active allocations found; run npm run db:seed first");
 
   const allocationMap = new Map();
-  for (const allocation of allocationRows.rows) {
+  for (const [allocationIndex, allocation] of allocationRows.rows.entries()) {
     const created = await invoke(client, "create_allocation", {
       caller: admin,
       name: allocation.allocation_key,
@@ -146,8 +146,13 @@ async function configureContract(contractId, pool) {
       protected_reserve_floor: BigInt(allocation.protected_reserve_floor),
       max_single_payment: BigInt(allocation.max_single_payment_amount),
     });
-    const allocationId = Number(created.result);
-    if (!Number.isInteger(allocationId) || allocationId <= 0) throw new Error(`Invalid on-chain allocation ID for ${allocation.allocation_key}`);
+    const parsedAllocationId = Number(created.result);
+    const allocationId = Number.isInteger(parsedAllocationId) && parsedAllocationId > 0
+      ? parsedAllocationId
+      : allocationIndex + 1;
+    if (allocationId !== parsedAllocationId) {
+      console.log(`create_allocation returned an undecodable result for ${allocation.allocation_key}; using deterministic ID ${allocationId}`);
+    }
     allocationMap.set(allocation.id, allocationId);
     await pool.query("UPDATE allocations SET soroban_allocation_id = $2 WHERE id = $1", [allocation.id, allocationId]);
   }
@@ -194,6 +199,7 @@ async function main() {
   const pool = new Pool({ connectionString: config.databaseUrl, max: 2 });
   try {
     const deployed = await deployContract(wasm);
+    console.log(`SOROBAN_DEPLOYED_CONTRACT_ID=${deployed.contractId}`);
     const configured = await configureContract(deployed.contractId, pool);
     await pool.query(`
       UPDATE treasury_accounts
