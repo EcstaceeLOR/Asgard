@@ -159,7 +159,7 @@ h3 { font-size: 15px; }
 .audit-head, .audit-row { grid-template-columns: minmax(125px, .8fr) minmax(180px, 1.2fr) minmax(110px, .8fr) minmax(80px, .6fr) minmax(150px, 1fr); min-width: 760px; }
 .hash-link { display: inline-flex; align-items: center; gap: 4px; color: #c29dff; text-decoration: underline; text-underline-offset: 3px; }
 code { color: #d6b4ff; font-size: 10px; }
-.sidebar { position: relative; overflow: hidden; background: linear-gradient(180deg, rgba(10, 8, 28, .98), rgba(10, 8, 28, .92)); }
+.sidebar { position: sticky; top: 0; height: 100vh; overflow: hidden; background: linear-gradient(180deg, rgba(10, 8, 28, .98), rgba(10, 8, 28, .92)); }
 .sidebar::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 220px; background: url('/asgard-mountains-reference.png') bottom center / 100% auto no-repeat; opacity: .95; pointer-events: none; }
 .sidebar > * { position: relative; z-index: 1; }
 .brand { display: block; height: 76px; padding: 0 8px 20px; }
