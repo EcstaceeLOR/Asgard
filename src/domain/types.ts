@@ -49,6 +49,7 @@ export interface Asset {
   treasuryId: UUID;
   code: string;
   issuer: string | null;
+  sorobanContractId: string | null;
   decimals: number;
   isStablecoin: boolean;
 }
@@ -59,6 +60,7 @@ export interface Allocation {
   key: string;
   name: string;
   description: string | null;
+  sorobanAllocationId: number | null;
   limitAmount: bigint;
   protectedReserveFloor: bigint;
   reservedAmount: bigint;

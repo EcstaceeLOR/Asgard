@@ -22,6 +22,7 @@ interface AssetRow {
   treasury_id: string;
   code: string;
   issuer: string | null;
+  soroban_contract_id: string | null;
   decimals: number;
   is_stablecoin: boolean;
 }
@@ -32,6 +33,7 @@ interface AllocationRow {
   allocation_key: string;
   name: string;
   description: string | null;
+  soroban_allocation_id: number | null;
   limit_amount: string;
   protected_reserve_floor: string;
   reserved_amount: string;
@@ -57,6 +59,7 @@ function mapAsset(row: AssetRow): Asset {
     treasuryId: row.treasury_id,
     code: row.code,
     issuer: row.issuer,
+    sorobanContractId: row.soroban_contract_id,
     decimals: row.decimals,
     isStablecoin: row.is_stablecoin,
   };
@@ -69,6 +72,7 @@ function mapAllocation(row: AllocationRow): Allocation {
     key: row.allocation_key,
     name: row.name,
     description: row.description,
+    sorobanAllocationId: row.soroban_allocation_id,
     limitAmount: BigInt(row.limit_amount),
     protectedReserveFloor: BigInt(row.protected_reserve_floor),
     reservedAmount: BigInt(row.reserved_amount),
@@ -93,14 +97,14 @@ export class TreasuryRepository {
 
     const [assetResult, allocationResult] = await Promise.all([
       this.pool.query<AssetRow>(`
-        SELECT id, treasury_id, code, issuer, decimals, is_stablecoin
+        SELECT id, treasury_id, code, issuer, soroban_contract_id, decimals, is_stablecoin
         FROM assets
         WHERE treasury_id = $1
         ORDER BY is_stablecoin DESC, created_at ASC
         LIMIT 1
       `, [treasuryRow.id]),
       this.pool.query<AllocationRow>(`
-        SELECT id, treasury_id, allocation_key, name, description,
+        SELECT id, treasury_id, allocation_key, name, description, soroban_allocation_id,
                limit_amount::text, protected_reserve_floor::text,
                reserved_amount::text, spent_amount::text, status
         FROM allocations
@@ -121,7 +125,7 @@ export class TreasuryRepository {
 
   async listAllocations(): Promise<Allocation[]> {
     const result = await this.pool.query<AllocationRow>(`
-      SELECT id, treasury_id, allocation_key, name, description,
+      SELECT id, treasury_id, allocation_key, name, description, soroban_allocation_id,
              limit_amount::text, protected_reserve_floor::text,
              reserved_amount::text, spent_amount::text, status
       FROM allocations

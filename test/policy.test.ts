@@ -9,6 +9,7 @@ const allocation: Allocation = {
   key: "alpha",
   name: "Project Alpha",
   description: null,
+  sorobanAllocationId: 1,
   limitAmount: 20_000n,
   protectedReserveFloor: 2_000n,
   reservedAmount: 3_500n,

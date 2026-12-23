@@ -127,6 +127,14 @@ Issue #4 adds deterministic payment policy and role-protected mutation endpoints
 
 Mutation requests require the authenticated user UUID in `x-user-id`. Requesters can create payment requests; approvers can approve or reject them; admins can perform both. Every mutation requires an idempotency key. Policy results are deterministic `pass`, `fail`, or `missing` outcomes with ordered checks, exact observed values, and the policy version used. A failed policy is persisted as `rejected`; missing policy information remains `pending_policy`; a passing policy enters `pending_approval` when approval is required.
 
+Issue #5 adds live Stellar settlement and reconciliation:
+
+- `POST /api/v1/payment-requests/:id/settlement` reserves, approves, and settles an approved request through Soroban
+- `GET /api/v1/payment-requests/:id/settlement` returns durable submission, ledger, explorer, and failure evidence
+- The reconciliation worker indexes Soroban events by contract and ledger cursor and repairs settlement state from on-chain evidence
+
+Set `STELLAR_SIGNER_SECRET` only in the runtime secret store for live execution. The signer must be funded and configured as the Soroban approver and settlement operator. Each allocation needs its `soroban_allocation_id`, and the deployed contract ID must be registered on the treasury row before settlement can run. Network failures are classified and persisted; a submitted transaction is never blindly resubmitted, and a failed reservation is released through Soroban before the request is marked failed.
+
 Every response uses a stable JSON envelope with a request ID. Monetary values are stored in lossless base units and returned as strings or `bigint` values inside the application boundary. The API layer will be extended by the payment and settlement issues without moving financial authority out of Soroban.
 
 Issue #3 adds the Soroban treasury contract under `contracts/treasury`. Its local checks can be run with:
@@ -156,4 +164,4 @@ Cross-chain payments, bank integrations, voice commands, advanced forecasting, f
 
 ## Status
 
-Issues #2–#4 now provide the typed domain model, PostgreSQL schema and migrations, deterministic seed data, environment validation, API conventions, read-only treasury endpoints, the Soroban treasury control contract, and a role-protected deterministic policy and approval layer. The next work should follow Issues #5–#8 in vertical slices, keeping the contract, API, UI, and integration evidence moving together.
+Issues #2–#5 now provide the typed domain model, PostgreSQL schema and migrations, deterministic seed data, environment validation, API conventions, policy and approval enforcement, the Soroban treasury control contract, live settlement adapters, and reconciliation evidence. The next work should follow Issues #6–#8 in vertical slices, keeping the contract, API, UI, and integration evidence moving together.

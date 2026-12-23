@@ -48,7 +48,7 @@ async function seed(): Promise<void> {
       ON CONFLICT (organization_id, name) DO UPDATE SET
         stellar_public_key = EXCLUDED.stellar_public_key,
         network = EXCLUDED.network,
-        soroban_contract_id = EXCLUDED.soroban_contract_id,
+        soroban_contract_id = COALESCE(EXCLUDED.soroban_contract_id, treasury_accounts.soroban_contract_id),
         status = EXCLUDED.status,
         updated_at = now()
     `, [
@@ -61,12 +61,13 @@ async function seed(): Promise<void> {
     ]);
 
     await client.query(`
-      INSERT INTO assets (id, treasury_id, code, issuer, decimals, is_stablecoin)
-      VALUES ($1, $2, $3, $4, $5, true)
+      INSERT INTO assets (id, treasury_id, code, issuer, decimals, is_stablecoin, soroban_contract_id)
+      VALUES ($1, $2, $3, $4, $5, true, $6)
       ON CONFLICT (treasury_id, code, issuer) DO UPDATE SET
         decimals = EXCLUDED.decimals,
-        is_stablecoin = EXCLUDED.is_stablecoin
-    `, [ids.asset, ids.treasury, config.treasuryAsset.code, config.treasuryAsset.issuer, config.treasuryAsset.decimals]);
+        is_stablecoin = EXCLUDED.is_stablecoin,
+        soroban_contract_id = COALESCE(EXCLUDED.soroban_contract_id, assets.soroban_contract_id)
+    `, [ids.asset, ids.treasury, config.treasuryAsset.code, config.treasuryAsset.issuer, config.treasuryAsset.decimals, null]);
 
     await client.query(`
       INSERT INTO users (id, organization_id, email, display_name, role) VALUES
@@ -113,11 +114,11 @@ async function seed(): Promise<void> {
     await client.query(`
       INSERT INTO allocations (
         id, treasury_id, allocation_key, name, description, limit_amount,
-        protected_reserve_floor, reserved_amount, spent_amount, status
+        protected_reserve_floor, reserved_amount, spent_amount, status, soroban_allocation_id
       ) VALUES
-        ($1, $4, 'alpha', 'Project Alpha', 'Arcadia Corp development budget', $5, 0, $6, $7, 'active'),
-        ($2, $4, 'beta', 'Project Beta', 'Lumos Labs project budget', $8, 0, $9, $10, 'active'),
-        ($3, $4, 'payroll', 'Payroll Reserve', 'Monthly salaries and benefits', $11, $11, 0, 0, 'active')
+        ($1, $4, 'alpha', 'Project Alpha', 'Arcadia Corp development budget', $5, 0, $6, $7, 'active', 1),
+        ($2, $4, 'beta', 'Project Beta', 'Lumos Labs project budget', $8, 0, $9, $10, 'active', 2),
+        ($3, $4, 'payroll', 'Payroll Reserve', 'Monthly salaries and benefits', $11, $11, 0, 0, 'active', 3)
       ON CONFLICT (treasury_id, allocation_key) DO UPDATE SET
         name = EXCLUDED.name,
         description = EXCLUDED.description,
@@ -126,6 +127,7 @@ async function seed(): Promise<void> {
         reserved_amount = EXCLUDED.reserved_amount,
         spent_amount = EXCLUDED.spent_amount,
         status = EXCLUDED.status,
+        soroban_allocation_id = EXCLUDED.soroban_allocation_id,
         updated_at = now()
     `, [
       ids.alpha,
