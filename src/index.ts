@@ -23,6 +23,10 @@ const server = createApiServer({
   paymentRequestService: new PaymentRequestService(pool),
   settlementService,
   workflowService,
+  ...(config.webOrigin ? { webOrigin: config.webOrigin } : {}),
+  readiness: async () => {
+    await pool.query("SELECT 1");
+  },
 });
 
 const reconciliationWorker = config.stellarSignerSecret

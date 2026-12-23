@@ -25,6 +25,8 @@ export interface ApiServerDependencies {
   paymentRequestService: PaymentRequestService;
   settlementService: SettlementService;
   workflowService: WorkflowService;
+  webOrigin?: string;
+  readiness?: () => Promise<void>;
 }
 
 const MAX_BODY_BYTES = 1_048_576;
@@ -121,9 +123,36 @@ export function createApiServer(dependencies: ApiServerDependencies): Server {
     const requestId = request.headers["x-request-id"]?.toString() || randomUUID();
     const requestUrl = new URL(request.url || "/", "http://asgard.local");
 
+    if (dependencies.webOrigin) {
+      response.setHeader("access-control-allow-origin", dependencies.webOrigin);
+      response.setHeader("vary", "Origin");
+      response.setHeader("access-control-allow-headers", "content-type, authorization, x-request-id, x-user-id");
+      response.setHeader("access-control-allow-methods", "GET, POST, OPTIONS");
+    }
+
     try {
+      if (request.method === "OPTIONS") {
+        response.writeHead(204);
+        response.end();
+        return;
+      }
+
       if (request.method === "GET" && requestUrl.pathname === "/healthz") {
         sendJson(response, 200, successResponse({ status: "ok", service: "asgard-api" }, requestId), requestId);
+        return;
+      }
+
+      if (request.method === "GET" && requestUrl.pathname === "/readyz") {
+        if (!dependencies.readiness) {
+          sendJson(response, 200, successResponse({ status: "ready", service: "asgard-api" }, requestId), requestId);
+          return;
+        }
+        try {
+          await dependencies.readiness();
+          sendJson(response, 200, successResponse({ status: "ready", service: "asgard-api" }, requestId), requestId);
+        } catch {
+          sendJson(response, 503, failureResponse(requestId, "NOT_READY", "Database is not ready"), requestId);
+        }
         return;
       }
 

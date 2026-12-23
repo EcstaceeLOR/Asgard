@@ -218,6 +218,14 @@ vercel --prod
 
 `ASGARD_API_ORIGIN` must be the HTTPS URL of the deployed Asgard API; do not deploy production with the localhost default. `NEXT_PUBLIC_ASGARD_USER_ID` is only a local workflow fallback and must be replaced by real authentication before exposing mutation routes publicly. The Vercel project configuration lives in `web/vercel.json`.
 
+The API can run on any container host that supports Node 22. The repository includes a production `Dockerfile`; it listens on `PORT` and exposes `/healthz` for process liveness and `/readyz` for PostgreSQL readiness. Set `ASGARD_WEB_ORIGIN` to the exact HTTPS Vercel origin so browser preflight requests are accepted without enabling wildcard CORS. Run migrations as a release step before starting the API:
+
+```bash
+npm run db:migrate
+npm run db:seed # only for a controlled first-time environment
+node dist/index.js
+```
+
 Every response uses a stable JSON envelope with a request ID. Monetary values are stored in lossless base units and returned as strings or `bigint` values inside the application boundary. The API and UI expose Soroban evidence without moving financial authority out of the contract.
 
 Issue #3 adds the Soroban treasury contract under `contracts/treasury`. Its local checks can be run with:
