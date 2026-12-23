@@ -2,7 +2,7 @@ import "dotenv/config";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { Keypair, Networks, Operation, TransactionBuilder, contract, rpc } from "@stellar/stellar-sdk";
+import { Asset, Keypair, Networks, Operation, TransactionBuilder, contract, rpc } from "@stellar/stellar-sdk";
 import pg from "pg";
 
 const { Pool } = pg;
@@ -13,14 +13,23 @@ const required = (name) => {
   if (!value) throw new Error(`${name} is required`);
   return value;
 };
+const optional = (name, fallback) => process.env[name]?.trim() || fallback;
+const contractIdPattern = /^C[A-Z2-7]{55}$/;
 
 const config = {
   network: process.env.STELLAR_NETWORK || "testnet",
   rpcUrl: required("SOROBAN_RPC_URL"),
   signerSecret: required("STELLAR_SIGNER_SECRET"),
   assetContractId: required("SOROBAN_ASSET_CONTRACT_ID"),
+  assetCode: required("TREASURY_ASSET_CODE"),
+  assetIssuer: required("TREASURY_ASSET_ISSUER"),
+  assetDecimals: Number(optional("TREASURY_ASSET_DECIMALS", "7")),
   databaseUrl: required("DATABASE_URL"),
   wasmPath: resolve(process.env.SOROBAN_WASM_PATH || "target/wasm32v1-none/release/asgard_treasury.wasm"),
+  organizationId: optional("ASGARD_ORGANIZATION_ID", "00000000-0000-4000-8000-000000000001"),
+  treasuryId: optional("ASGARD_TREASURY_ID", "00000000-0000-4000-8000-000000000002"),
+  assetId: optional("ASGARD_ASSET_ID", "00000000-0000-4000-8000-000000000003"),
+  depositAmount: process.env.TREASURY_DEPOSIT_AMOUNT?.trim() || "0",
 };
 
 if (config.network !== "testnet" && process.env.ALLOW_PUBLIC_DEPLOYMENT !== "1") {
@@ -28,11 +37,38 @@ if (config.network !== "testnet" && process.env.ALLOW_PUBLIC_DEPLOYMENT !== "1")
 }
 
 const signer = Keypair.fromSecret(config.signerSecret);
+if (!contractIdPattern.test(config.assetContractId)) {
+  throw new Error("SOROBAN_ASSET_CONTRACT_ID must be a real Soroban asset contract ID beginning with C");
+}
+if (!Number.isInteger(config.assetDecimals) || config.assetDecimals < 0 || config.assetDecimals > 7) {
+  throw new Error("TREASURY_ASSET_DECIMALS must be an integer from 0 through 7");
+}
+if (!/^\d+$/.test(config.depositAmount)) throw new Error("TREASURY_DEPOSIT_AMOUNT must be a non-negative base-unit integer");
 const rpcServer = new rpc.Server(config.rpcUrl);
 const passphrase = networkPassphrase(config.network);
+const { signTransaction } = contract.basicNodeSigner(signer, passphrase);
 const explorerBase = config.network === "public"
   ? "https://stellar.expert/explorer/public/tx"
   : "https://stellar.expert/explorer/testnet/tx";
+
+async function verifyAssetContract() {
+  const expectedAssetContractId = new Asset(config.assetCode, config.assetIssuer).contractId(passphrase);
+  if (expectedAssetContractId !== config.assetContractId) {
+    throw new Error("SOROBAN_ASSET_CONTRACT_ID does not match TREASURY_ASSET_CODE and TREASURY_ASSET_ISSUER");
+  }
+
+  const decimals = await rpcServer.queryContract(config.assetContractId, "decimals");
+  if (Number(decimals.result) !== config.assetDecimals) {
+    throw new Error(`Asset decimals mismatch: expected ${config.assetDecimals}, received ${decimals.result}`);
+  }
+
+  if (config.depositAmount !== "0") {
+    const balance = await rpcServer.queryContract(config.assetContractId, "balance", { id: signer.publicKey() });
+    if (BigInt(balance.result) < BigInt(config.depositAmount)) {
+      throw new Error("The signer does not hold enough of the configured asset for TREASURY_DEPOSIT_AMOUNT");
+    }
+  }
+}
 
 async function submit(operation) {
   const account = await rpcServer.getAccount(signer.publicKey());
@@ -83,14 +119,14 @@ async function deployContract(wasm) {
     rpcUrl: config.rpcUrl,
     networkPassphrase: passphrase,
     publicKey: signer.publicKey(),
-    signTransaction: signer,
+    signTransaction,
     fee: "1000000",
     timeoutInSeconds: 180,
   });
   const sent = await deployment.signAndSend();
-  const contractId = typeof sent.result === "string" ? sent.result : String(sent.result);
+  const contractId = typeof sent.result === "string" ? sent.result : sent.result?.options?.contractId;
   const transactionHash = sent.sendTransactionResponse?.hash || null;
-  if (!/^C[A-Z2-7]{55}$/.test(contractId)) throw new Error(`Soroban deploy did not return a contract ID: ${contractId}`);
+  if (!contractId || !contractIdPattern.test(contractId)) throw new Error(`Soroban deploy did not return a contract ID: ${contractId}`);
   return {
     contractId,
     wasmHash: Buffer.from(wasmHash).toString("hex"),
@@ -106,7 +142,7 @@ async function configureContract(contractId, pool) {
     rpcUrl: config.rpcUrl,
     networkPassphrase: passphrase,
     publicKey: signer.publicKey(),
-    signTransaction: signer,
+    signTransaction,
   });
   const admin = signer.publicKey();
   const approvals = [];
@@ -128,7 +164,7 @@ async function configureContract(contractId, pool) {
     JOIN treasury_accounts t ON t.id = a.treasury_id
     WHERE t.organization_id = $1 AND a.status = 'active'
     ORDER BY a.created_at ASC
-  `, ["00000000-0000-4000-8000-000000000001"]);
+  `, [config.organizationId]);
   if (allocationRows.rowCount === 0) throw new Error("No active allocations found; run npm run db:seed first");
 
   const allocationMap = new Map();
@@ -153,7 +189,7 @@ async function configureContract(contractId, pool) {
     JOIN allocations a ON a.id = ar.allocation_id
     JOIN treasury_accounts t ON t.id = a.treasury_id
     WHERE t.organization_id = $1 AND r.approved = true
-  `, ["00000000-0000-4000-8000-000000000001"]);
+  `, [config.organizationId]);
   for (const recipient of recipients.rows) {
     approvals.push(await invoke(client, "set_recipient_approval", { caller: admin, recipient: recipient.stellar_address, approved: true }));
     approvals.push(await invoke(client, "set_allocation_recipient", {
@@ -171,7 +207,7 @@ async function configureContract(contractId, pool) {
     JOIN allocations a ON a.id = ac.allocation_id
     JOIN treasury_accounts t ON t.id = a.treasury_id
     WHERE t.organization_id = $1
-  `, ["00000000-0000-4000-8000-000000000001"]);
+  `, [config.organizationId]);
   for (const category of categories.rows) {
     approvals.push(await invoke(client, "set_allocation_category", {
       caller: admin,
@@ -180,25 +216,39 @@ async function configureContract(contractId, pool) {
       allowed: true,
     }));
   }
-  return { transactionCount: approvals.length, allocationMap };
+  let deposit = null;
+  if (config.depositAmount !== "0") {
+    deposit = await invoke(client, "deposit", {
+      from: admin,
+      amount: BigInt(config.depositAmount),
+    });
+    approvals.push(deposit);
+  }
+  return { transactionCount: approvals.length, allocationMap, deposit };
 }
 
 async function main() {
   const wasm = await readFile(config.wasmPath);
   const pool = new Pool({ connectionString: config.databaseUrl, max: 2 });
   try {
+    await verifyAssetContract();
+    const existing = await pool.query("SELECT soroban_contract_id FROM treasury_accounts WHERE id = $1", [config.treasuryId]);
+    if (existing.rowCount !== 1) throw new Error(`Treasury ${config.treasuryId} was not found; run npm run db:seed first`);
+    if (existing.rows[0].soroban_contract_id && process.env.FORCE_REDEPLOY !== "1") {
+      throw new Error(`Treasury already has Soroban contract ${existing.rows[0].soroban_contract_id}; set FORCE_REDEPLOY=1 only for an intentional replacement`);
+    }
     const deployed = await deployContract(wasm);
     const configured = await configureContract(deployed.contractId, pool);
     await pool.query(`
       UPDATE treasury_accounts
-      SET soroban_contract_id = $2, updated_at = now()
+      SET soroban_contract_id = $2, stellar_public_key = $3, updated_at = now()
       WHERE id = $1
-    `, ["00000000-0000-4000-8000-000000000002", deployed.contractId]);
+    `, [config.treasuryId, deployed.contractId, signer.publicKey()]);
     await pool.query(`
       UPDATE assets
       SET soroban_contract_id = $2
-      WHERE treasury_id = $1
-    `, ["00000000-0000-4000-8000-000000000002", config.assetContractId]);
+      WHERE id = $1 AND treasury_id = $3
+    `, [config.assetId, config.assetContractId, config.treasuryId]);
     console.log(JSON.stringify({
       network: config.network,
       contractId: deployed.contractId,
@@ -206,6 +256,8 @@ async function main() {
       uploadTransaction: deployed.upload,
       deploymentTransaction: deployed.transactionHash ? { hash: deployed.transactionHash, explorerUrl: deployed.explorerUrl } : null,
       configurationTransactions: configured.transactionCount,
+      depositTransaction: configured.deposit?.transactionHash || null,
+      signerPublicKey: signer.publicKey(),
       nextStep: "Set SOROBAN_CONTRACT_ID to this contract ID before starting the API.",
     }, null, 2));
   } finally {

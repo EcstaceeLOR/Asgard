@@ -25,6 +25,7 @@ export interface ApiServerDependencies {
   paymentRequestService: PaymentRequestService;
   settlementService: SettlementService;
   workflowService: WorkflowService;
+  healthCheck?: () => Promise<Record<string, string>>;
 }
 
 const MAX_BODY_BYTES = 1_048_576;
@@ -123,7 +124,12 @@ export function createApiServer(dependencies: ApiServerDependencies): Server {
 
     try {
       if (request.method === "GET" && requestUrl.pathname === "/healthz") {
-        sendJson(response, 200, successResponse({ status: "ok", service: "asgard-api" }, requestId), requestId);
+        try {
+          const checks = await dependencies.healthCheck?.() ?? { database: "not_checked" };
+          sendJson(response, 200, successResponse({ status: "ok", service: "asgard-api", ...checks }, requestId), requestId);
+        } catch {
+          sendJson(response, 503, failureResponse(requestId, "NOT_READY", "Asgard API dependencies are not ready"), requestId);
+        }
         return;
       }
 

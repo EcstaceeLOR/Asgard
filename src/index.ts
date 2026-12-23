@@ -8,6 +8,17 @@ import { createSorobanAdapter } from "./stellar/soroban.js";
 import { createReconciliationWorker } from "./services/reconciliation.js";
 import { WorkflowService } from "./services/workflows.js";
 
+function log(level: "info" | "error", event: string, details: Record<string, unknown> = {}): void {
+  const entry = {
+    timestamp: new Date().toISOString(),
+    level,
+    service: "asgard-api",
+    event,
+    ...details,
+  };
+  (level === "error" ? console.error : console.log)(JSON.stringify(entry));
+}
+
 const config = loadConfig();
 const pool = createDbPool(config.databaseUrl);
 const sorobanAdapter = createSorobanAdapter(
@@ -23,27 +34,46 @@ const server = createApiServer({
   paymentRequestService: new PaymentRequestService(pool),
   settlementService,
   workflowService,
+  healthCheck: async () => {
+    const result = await pool.query<{ schema_ready: boolean }>(`
+      SELECT EXISTS (
+        SELECT 1
+        FROM information_schema.tables
+        WHERE table_schema = 'public' AND table_name = 'schema_migrations'
+      ) AS schema_ready
+    `);
+    if (!result.rows[0]?.schema_ready) throw new Error("database migrations are not applied");
+    return {
+      database: "ok",
+      migrations: "ok",
+      signer: config.stellarSignerSecret ? "configured" : "not_configured",
+      contract: "configured",
+    };
+  },
 });
 
 const reconciliationWorker = config.stellarSignerSecret
   ? createReconciliationWorker(pool, config.sorobanRpcUrl, config.sorobanContractId)
   : null;
 const reconciliationTimer = reconciliationWorker
-  ? setInterval(() => void reconciliationWorker.runOnce().catch((error: unknown) => console.error("Reconciliation failed", error)), 15_000)
+  ? setInterval(() => void reconciliationWorker.runOnce().catch((error: unknown) => log("error", "reconciliation_failed", {
+    message: error instanceof Error ? error.message : String(error),
+  })), config.reconciliationIntervalMs)
   : null;
 reconciliationTimer?.unref();
 
 server.listen(config.port, "0.0.0.0", () => {
-  console.log(`Asgard API listening on 0.0.0.0:${config.port}`);
+  log("info", "api_started", { port: config.port, network: config.stellarNetwork, reconciliationIntervalMs: config.reconciliationIntervalMs });
 });
 
 async function shutdown(signal: string): Promise<void> {
-  console.log(`Received ${signal}, shutting down`);
+  log("info", "api_shutdown_started", { signal });
   if (reconciliationTimer) clearInterval(reconciliationTimer);
   await new Promise<void>((resolve, reject) => {
     server.close((error) => (error ? reject(error) : resolve()));
   });
   await pool.end();
+  log("info", "api_shutdown_complete", { signal });
 }
 
 process.once("SIGINT", () => void shutdown("SIGINT"));

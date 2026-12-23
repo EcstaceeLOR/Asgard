@@ -1,0 +1,12 @@
+.git
+.github
+node_modules
+web/node_modules
+web/.next
+dist
+target
+.env
+.env.*
+!.env.example
+coverage
+backups

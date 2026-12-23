@@ -46,8 +46,8 @@ async function seed(): Promise<void> {
         id, organization_id, name, stellar_public_key, network, soroban_contract_id, status
       ) VALUES ($1, $2, $3, $4, $5, $6, 'active')
       ON CONFLICT (organization_id, name) DO UPDATE SET
-        stellar_public_key = EXCLUDED.stellar_public_key,
-        network = EXCLUDED.network,
+        stellar_public_key = COALESCE(treasury_accounts.stellar_public_key, EXCLUDED.stellar_public_key),
+        network = treasury_accounts.network,
         soroban_contract_id = COALESCE(EXCLUDED.soroban_contract_id, treasury_accounts.soroban_contract_id),
         status = EXCLUDED.status,
         updated_at = now()
@@ -122,12 +122,6 @@ async function seed(): Promise<void> {
       ON CONFLICT (treasury_id, allocation_key) DO UPDATE SET
         name = EXCLUDED.name,
         description = EXCLUDED.description,
-        limit_amount = EXCLUDED.limit_amount,
-        protected_reserve_floor = EXCLUDED.protected_reserve_floor,
-        reserved_amount = EXCLUDED.reserved_amount,
-        spent_amount = EXCLUDED.spent_amount,
-        status = EXCLUDED.status,
-        soroban_allocation_id = EXCLUDED.soroban_allocation_id,
         updated_at = now()
     `, [
       ids.alpha,
@@ -165,10 +159,7 @@ async function seed(): Promise<void> {
         ($1, 1, $4, true, true),
         ($2, 1, $5, true, true),
         ($3, 1, $6, true, true)
-      ON CONFLICT (allocation_id, version) DO UPDATE SET
-        max_single_payment_amount = EXCLUDED.max_single_payment_amount,
-        requires_approval = EXCLUDED.requires_approval,
-        enforce_reserve_floor = EXCLUDED.enforce_reserve_floor
+      ON CONFLICT (allocation_id, version) DO NOTHING
     `, [ids.alpha, ids.beta, ids.payroll, amount(5_000n), amount(5_000n), amount(12_000n)]);
 
     await client.query(`

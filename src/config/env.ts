@@ -9,6 +9,7 @@ const stellarSecret = z.string().regex(/^S[A-Z2-7]{55}$/, "must be a Stellar sec
 const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+  RECONCILIATION_INTERVAL_MS: z.coerce.number().int().min(5_000).max(300_000).default(15_000),
   DATABASE_URL: z.string().url().or(z.string().startsWith("postgres://")).or(z.string().startsWith("postgresql://")),
   STELLAR_NETWORK: z.enum(["testnet", "public"]).default("testnet"),
   STELLAR_HORIZON_URL: z.string().url(),
@@ -18,11 +19,20 @@ const envSchema = z.object({
   TREASURY_ASSET_CODE: z.string().trim().min(1).max(12),
   TREASURY_ASSET_ISSUER: stellarPublicKey,
   TREASURY_ASSET_DECIMALS: z.coerce.number().int().min(0).max(7),
+}).superRefine((value, context) => {
+  if (value.NODE_ENV === "production" && !value.STELLAR_SIGNER_SECRET) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["STELLAR_SIGNER_SECRET"],
+      message: "is required in production",
+    });
+  }
 });
 
 export interface AppConfig {
   nodeEnv: "development" | "test" | "production";
   port: number;
+  reconciliationIntervalMs: number;
   databaseUrl: string;
   stellarNetwork: StellarNetwork;
   stellarHorizonUrl: string;
@@ -46,6 +56,7 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
   return {
     nodeEnv: parsed.data.NODE_ENV,
     port: parsed.data.PORT,
+    reconciliationIntervalMs: parsed.data.RECONCILIATION_INTERVAL_MS,
     databaseUrl: parsed.data.DATABASE_URL,
     stellarNetwork: parsed.data.STELLAR_NETWORK,
     stellarHorizonUrl: parsed.data.STELLAR_HORIZON_URL,

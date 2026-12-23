@@ -10,7 +10,8 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "build": "tsc -p tsconfig.json",
-    "start": "node dist/index.js",
+    "start": "node dist/src/index.js",
+    "start:production": "node scripts/start-production.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "tsx --test test/**/*.test.ts",
     "integration:test": "tsx --test test/integration.test.ts",
@@ -22,7 +23,9 @@
     "web:build": "npm --prefix web run build",
     "web:start": "npm --prefix web run start",
     "contract:test": "cargo test -p asgard-treasury",
-    "contract:build": "cargo build -p asgard-treasury --target wasm32v1-none --release"
+    "contract:build": "cargo build -p asgard-treasury --target wasm32v1-none --release --locked",
+    "db:backup": "node scripts/db-backup.mjs",
+    "db:restore": "node scripts/db-restore.mjs"
   },
   "dependencies": {
     "@stellar/stellar-sdk": "^17.5.0",

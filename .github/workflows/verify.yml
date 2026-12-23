@@ -1,0 +1,54 @@
+name: Verify Asgard
+
+on:
+  push:
+    branches: [main, "feat/**"]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: asgard
+          POSTGRES_PASSWORD: asgard
+          POSTGRES_DB: asgard
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U asgard -d asgard"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgres://asgard:asgard@localhost:5432/asgard
+      STELLAR_NETWORK: testnet
+      STELLAR_HORIZON_URL: https://horizon-testnet.stellar.org
+      SOROBAN_RPC_URL: https://soroban-testnet.stellar.org
+      SOROBAN_CONTRACT_ID: CBXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
+      TREASURY_ASSET_CODE: USDC
+      TREASURY_ASSET_ISSUER: GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF
+      TREASURY_ASSET_DECIMALS: 7
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32v1-none
+      - run: npm ci
+      - run: npm --prefix web ci
+      - run: npm run db:migrate
+      - run: npm run db:seed
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: npm run web:build
+      - run: npm run integration:test
+      - run: cargo test -p asgard-treasury --locked
+      - run: cargo build -p asgard-treasury --target wasm32v1-none --release --locked

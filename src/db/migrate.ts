@@ -1,4 +1,4 @@
-import { readdir, readFile } from "node:fs/promises";
+import { access, readdir, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfig } from "../config/env.js";
@@ -20,7 +20,22 @@ async function migrate(): Promise<void> {
       )
     `);
 
-    const migrationDirectory = join(currentDirectory, "migrations");
+    const candidateDirectories = [
+      process.env.ASGARD_MIGRATIONS_DIR,
+      join(currentDirectory, "migrations"),
+      join(process.cwd(), "src", "db", "migrations"),
+    ].filter((directory): directory is string => Boolean(directory));
+    let migrationDirectory: string | undefined;
+    for (const candidate of candidateDirectories) {
+      try {
+        await access(candidate);
+        migrationDirectory = candidate;
+        break;
+      } catch {
+        // Try the next known source or compiled location.
+      }
+    }
+    if (!migrationDirectory) throw new Error("Database migration directory was not found");
     const migrationFiles = (await readdir(migrationDirectory))
       .filter((file) => /^\d+_[a-z0-9_]+\.sql$/.test(file))
       .sort();

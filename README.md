@@ -212,11 +212,12 @@ The frontend is a separate Vercel project rooted at `web/`:
 cd web
 vercel link
 vercel env add ASGARD_API_ORIGIN production
-vercel env add NEXT_PUBLIC_ASGARD_USER_ID production
 vercel --prod
 ```
 
-`ASGARD_API_ORIGIN` must be the HTTPS URL of the deployed Asgard API; do not deploy production with the localhost default. `NEXT_PUBLIC_ASGARD_USER_ID` is only a local workflow fallback and must be replaced by real authentication before exposing mutation routes publicly. The Vercel project configuration lives in `web/vercel.json`.
+`ASGARD_API_ORIGIN` must be the HTTPS URL of the deployed Asgard API; do not deploy production with the localhost default. `NEXT_PUBLIC_ASGARD_USER_ID` is only a local workflow fallback and must not be set to the seeded admin identity in production. Real authentication must be connected before exposing mutation routes publicly. The Vercel project configuration lives in `web/vercel.json`.
+
+The backend production command is `npm run start:production`. It applies migrations, runs the safe idempotent seed, starts the API, and starts the reconciliation worker. A production container can be built with `docker build -t asgard-api .`. The complete contract, database, backend, frontend, backup, smoke-test, and rollback runbook is in [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
 
 Every response uses a stable JSON envelope with a request ID. Monetary values are stored in lossless base units and returned as strings or `bigint` values inside the application boundary. The API and UI expose Soroban evidence without moving financial authority out of the contract.
 
@@ -239,7 +240,7 @@ npm run build
 
 Do not treat illustrative data from the design PDF as production state. Seed data exists to make local development deterministic, and every settlement shown as complete must be backed by a real Testnet transaction.
 
-The seeded treasury and recipients use deterministic valid Stellar public keys. The seeded treasury has no Soroban contract ID until Issue #3 deploys and registers the real contract. Set `SOROBAN_CONTRACT_ID` in `.env` when the contract is available.
+The seeded recipients use deterministic valid Stellar public keys. The seeded treasury receives its real Soroban contract ID during the deployment runbook. Set `SOROBAN_CONTRACT_ID` in the API runtime after `npm run contract:deploy` completes.
 
 ## Non-goals for the MVP
 
@@ -247,4 +248,4 @@ Cross-chain payments, bank integrations, voice commands, advanced forecasting, f
 
 ## Status
 
-Issues #2–#8 now provide the typed domain model, PostgreSQL schema and migrations, deterministic seed data, environment validation, API conventions, policy and approval enforcement, the Soroban treasury control contract, live settlement adapters, reconciliation evidence, working responsive treasury/payment/approval/reservation/audit workflows, and a reproducible verification runbook. Deployment configuration for the contract, backend, and frontend is tracked separately in the deployment backlog.
+Issues #2–#8 provide the typed domain model, PostgreSQL schema and migrations, deterministic seed data, environment validation, API conventions, policy and approval enforcement, the Soroban treasury control contract, live settlement adapters, reconciliation evidence, working responsive treasury/payment/approval/reservation/audit workflows, and a reproducible verification runbook. Issue #15 adds contract deployment automation, production startup and readiness checks, a container image, CI verification, Vercel configuration, database backup/restore commands, and the deployment runbook.
