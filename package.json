@@ -14,7 +14,9 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "tsx --test test/**/*.test.ts",
     "db:migrate": "tsx src/db/migrate.ts",
-    "db:seed": "tsx src/db/seed.ts"
+    "db:seed": "tsx src/db/seed.ts",
+    "contract:test": "cargo test -p asgard-treasury",
+    "contract:build": "cargo build -p asgard-treasury --target wasm32v1-none --release"
   },
   "dependencies": {
     "@stellar/stellar-sdk": "^17.5.0",

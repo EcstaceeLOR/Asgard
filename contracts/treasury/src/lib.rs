@@ -1,0 +1,1159 @@
+#![no_std]
+
+use soroban_sdk::{
+    contract, contracterror, contractevent, contractimpl, contracttype, symbol_short, token,
+    Address, BytesN, Env, Symbol, Vec,
+};
+
+#[contracterror]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub enum Error {
+    AlreadyInitialized = 1,
+    NotInitialized = 2,
+    Unauthorized = 3,
+    InvalidAmount = 4,
+    InvalidReserveFloor = 5,
+    InvalidPaymentLimit = 6,
+    AllocationNotFound = 7,
+    AllocationInactive = 8,
+    RecipientNotApproved = 9,
+    RecipientNotAllowed = 10,
+    CategoryNotAllowed = 11,
+    PaymentExceedsLimit = 12,
+    InsufficientAvailableFunds = 13,
+    RequestAlreadyExists = 14,
+    ReservationNotFound = 15,
+    InvalidReservationState = 16,
+    PaymentExpired = 17,
+    PaymentNotExpired = 18,
+    MissingExpiry = 19,
+    InvalidExpiry = 20,
+    ContractNotFunded = 21,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Allocation {
+    pub id: u32,
+    pub name: Symbol,
+    pub limit: i128,
+    pub protected_reserve_floor: i128,
+    pub reserved: i128,
+    pub spent: i128,
+    pub active: bool,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Policy {
+    pub max_single_payment: i128,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ReservationStatus {
+    Pending,
+    Approved,
+    Settled,
+    Rejected,
+    Released,
+    Expired,
+    Failed,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Reservation {
+    pub request_id: BytesN<32>,
+    pub allocation_id: u32,
+    pub requester: Address,
+    pub recipient: Address,
+    pub amount: i128,
+    pub category: Symbol,
+    pub created_at: u64,
+    pub expires_at: u64,
+    pub status: ReservationStatus,
+    pub settlement_ref: Option<BytesN<32>>,
+}
+
+#[contractevent]
+pub struct RoleUpdated {
+    #[topic]
+    pub role: Symbol,
+    #[topic]
+    pub principal: Address,
+    pub enabled: bool,
+}
+
+#[contractevent]
+pub struct AllocationCreated {
+    #[topic]
+    pub allocation_id: u32,
+    pub name: Symbol,
+    pub limit: i128,
+    pub protected_reserve_floor: i128,
+}
+
+#[contractevent]
+pub struct AllocationUpdated {
+    #[topic]
+    pub allocation_id: u32,
+    pub name: Symbol,
+    pub limit: i128,
+    pub protected_reserve_floor: i128,
+    pub active: bool,
+}
+
+#[contractevent]
+pub struct PolicyUpdated {
+    #[topic]
+    pub allocation_id: u32,
+    pub max_single_payment: i128,
+}
+
+#[contractevent]
+pub struct RecipientUpdated {
+    #[topic]
+    pub recipient: Address,
+    pub approved: bool,
+}
+
+#[contractevent]
+pub struct AllocationRecipientUpdated {
+    #[topic]
+    pub allocation_id: u32,
+    #[topic]
+    pub recipient: Address,
+    pub allowed: bool,
+}
+
+#[contractevent]
+pub struct AllocationCategoryUpdated {
+    #[topic]
+    pub allocation_id: u32,
+    #[topic]
+    pub category: Symbol,
+    pub allowed: bool,
+}
+
+#[contractevent]
+pub struct TreasuryDeposit {
+    #[topic]
+    pub from: Address,
+    pub amount: i128,
+}
+
+#[contractevent]
+pub struct ReservationCreated {
+    #[topic]
+    pub request_id: BytesN<32>,
+    #[topic]
+    pub allocation_id: u32,
+    pub amount: i128,
+}
+
+#[contractevent]
+pub struct ReservationApproved {
+    #[topic]
+    pub request_id: BytesN<32>,
+    #[topic]
+    pub approver: Address,
+}
+
+#[contractevent]
+pub struct ReservationRejected {
+    #[topic]
+    pub request_id: BytesN<32>,
+    #[topic]
+    pub approver: Address,
+    pub reason: Symbol,
+}
+
+#[contractevent]
+pub struct ReservationReleased {
+    #[topic]
+    pub request_id: BytesN<32>,
+    pub reason: Symbol,
+}
+
+#[contractevent]
+pub struct ReservationExpired {
+    #[topic]
+    pub request_id: BytesN<32>,
+}
+
+#[contractevent]
+pub struct ReservationFailed {
+    #[topic]
+    pub request_id: BytesN<32>,
+    #[topic]
+    pub operator: Address,
+    pub reason: Symbol,
+}
+
+#[contractevent]
+pub struct SettlementConfirmed {
+    #[topic]
+    pub request_id: BytesN<32>,
+    #[topic]
+    pub allocation_id: u32,
+    pub amount: i128,
+    pub settlement_ref: BytesN<32>,
+}
+
+#[contracttype]
+enum DataKey {
+    Admin,
+    Asset,
+    NextAllocationId,
+    Allocation(u32),
+    Policy(u32),
+    Recipient(Address),
+    Approver(Address),
+    SettlementOperator(Address),
+    AllocationRecipient(u32, Address),
+    AllocationCategory(u32, Symbol),
+    Reservation(BytesN<32>),
+}
+
+#[contract]
+pub struct TreasuryContract;
+
+#[contractimpl]
+impl TreasuryContract {
+    pub fn initialize(env: Env, admin: Address, asset: Address) -> Result<(), Error> {
+        if env.storage().instance().has(&DataKey::Admin) {
+            return Err(Error::AlreadyInitialized);
+        }
+        admin.require_auth();
+        env.storage().instance().set(&DataKey::Admin, &admin);
+        env.storage().instance().set(&DataKey::Asset, &asset);
+        env.storage()
+            .instance()
+            .set(&DataKey::NextAllocationId, &1u32);
+        Ok(())
+    }
+
+    pub fn admin(env: Env) -> Result<Address, Error> {
+        Self::read_admin(&env)
+    }
+
+    pub fn asset(env: Env) -> Result<Address, Error> {
+        Self::read_asset(&env)
+    }
+
+    pub fn set_approver(
+        env: Env,
+        caller: Address,
+        approver: Address,
+        enabled: bool,
+    ) -> Result<(), Error> {
+        Self::require_admin(&env, &caller)?;
+        env.storage()
+            .persistent()
+            .set(&DataKey::Approver(approver.clone()), &enabled);
+        RoleUpdated {
+            role: symbol_short!("approver"),
+            principal: approver,
+            enabled,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    pub fn set_settlement_operator(
+        env: Env,
+        caller: Address,
+        operator: Address,
+        enabled: bool,
+    ) -> Result<(), Error> {
+        Self::require_admin(&env, &caller)?;
+        env.storage()
+            .persistent()
+            .set(&DataKey::SettlementOperator(operator.clone()), &enabled);
+        RoleUpdated {
+            role: symbol_short!("operator"),
+            principal: operator,
+            enabled,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    pub fn create_allocation(
+        env: Env,
+        caller: Address,
+        name: Symbol,
+        limit: i128,
+        protected_reserve_floor: i128,
+        max_single_payment: i128,
+    ) -> Result<u32, Error> {
+        Self::require_admin(&env, &caller)?;
+        Self::validate_limits(limit, protected_reserve_floor, max_single_payment)?;
+        let id: u32 = env
+            .storage()
+            .instance()
+            .get(&DataKey::NextAllocationId)
+            .unwrap_or(1);
+        let allocation = Allocation {
+            id,
+            name: name.clone(),
+            limit,
+            protected_reserve_floor,
+            reserved: 0,
+            spent: 0,
+            active: true,
+        };
+        env.storage()
+            .persistent()
+            .set(&DataKey::Allocation(id), &allocation);
+        env.storage()
+            .persistent()
+            .set(&DataKey::Policy(id), &Policy { max_single_payment });
+        env.storage()
+            .instance()
+            .set(&DataKey::NextAllocationId, &(id + 1));
+        AllocationCreated {
+            allocation_id: id,
+            name,
+            limit,
+            protected_reserve_floor,
+        }
+        .publish(&env);
+        Ok(id)
+    }
+
+    pub fn configure_allocation(
+        env: Env,
+        caller: Address,
+        allocation_id: u32,
+        name: Symbol,
+        limit: i128,
+        protected_reserve_floor: i128,
+        active: bool,
+    ) -> Result<(), Error> {
+        Self::require_admin(&env, &caller)?;
+        let mut allocation = Self::read_allocation(&env, allocation_id)?;
+        if limit < 0 || protected_reserve_floor < 0 {
+            return Err(Error::InvalidAmount);
+        }
+        if protected_reserve_floor > limit {
+            return Err(Error::InvalidReserveFloor);
+        }
+        if allocation.reserved + allocation.spent + protected_reserve_floor > limit {
+            return Err(Error::InsufficientAvailableFunds);
+        }
+        allocation.name = name;
+        allocation.limit = limit;
+        allocation.protected_reserve_floor = protected_reserve_floor;
+        allocation.active = active;
+        env.storage()
+            .persistent()
+            .set(&DataKey::Allocation(allocation_id), &allocation);
+        AllocationUpdated {
+            allocation_id,
+            name: allocation.name,
+            limit,
+            protected_reserve_floor,
+            active,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    pub fn set_payment_limit(
+        env: Env,
+        caller: Address,
+        allocation_id: u32,
+        max_single_payment: i128,
+    ) -> Result<(), Error> {
+        Self::require_admin(&env, &caller)?;
+        if max_single_payment <= 0 {
+            return Err(Error::InvalidPaymentLimit);
+        }
+        let allocation = Self::read_allocation(&env, allocation_id)?;
+        if max_single_payment > allocation.limit - allocation.protected_reserve_floor {
+            return Err(Error::InvalidPaymentLimit);
+        }
+        env.storage().persistent().set(
+            &DataKey::Policy(allocation_id),
+            &Policy { max_single_payment },
+        );
+        PolicyUpdated {
+            allocation_id,
+            max_single_payment,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    pub fn set_recipient_approval(
+        env: Env,
+        caller: Address,
+        recipient: Address,
+        approved: bool,
+    ) -> Result<(), Error> {
+        Self::require_admin(&env, &caller)?;
+        env.storage()
+            .persistent()
+            .set(&DataKey::Recipient(recipient.clone()), &approved);
+        RecipientUpdated {
+            recipient,
+            approved,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    pub fn set_allocation_recipient(
+        env: Env,
+        caller: Address,
+        allocation_id: u32,
+        recipient: Address,
+        allowed: bool,
+    ) -> Result<(), Error> {
+        Self::require_admin(&env, &caller)?;
+        Self::read_allocation(&env, allocation_id)?;
+        env.storage().persistent().set(
+            &DataKey::AllocationRecipient(allocation_id, recipient.clone()),
+            &allowed,
+        );
+        AllocationRecipientUpdated {
+            allocation_id,
+            recipient,
+            allowed,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    pub fn set_allocation_category(
+        env: Env,
+        caller: Address,
+        allocation_id: u32,
+        category: Symbol,
+        allowed: bool,
+    ) -> Result<(), Error> {
+        Self::require_admin(&env, &caller)?;
+        Self::read_allocation(&env, allocation_id)?;
+        env.storage().persistent().set(
+            &DataKey::AllocationCategory(allocation_id, category.clone()),
+            &allowed,
+        );
+        AllocationCategoryUpdated {
+            allocation_id,
+            category,
+            allowed,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    pub fn deposit(env: Env, from: Address, amount: i128) -> Result<(), Error> {
+        if amount <= 0 {
+            return Err(Error::InvalidAmount);
+        }
+        from.require_auth();
+        let asset = Self::read_asset(&env)?;
+        let client = token::Client::new(&env, &asset);
+        client.transfer(&from, &env.current_contract_address(), &amount);
+        TreasuryDeposit { from, amount }.publish(&env);
+        Ok(())
+    }
+
+    pub fn treasury_balance(env: Env) -> Result<i128, Error> {
+        let asset = Self::read_asset(&env)?;
+        Ok(token::Client::new(&env, &asset).balance(&env.current_contract_address()))
+    }
+
+    pub fn available_amount(env: Env, allocation_id: u32) -> Result<i128, Error> {
+        let allocation = Self::read_allocation(&env, allocation_id)?;
+        let available = allocation.limit
+            - allocation.reserved
+            - allocation.spent
+            - allocation.protected_reserve_floor;
+        Ok(if available > 0 { available } else { 0 })
+    }
+
+    pub fn reserve(
+        env: Env,
+        requester: Address,
+        request_id: BytesN<32>,
+        allocation_id: u32,
+        recipient: Address,
+        amount: i128,
+        category: Symbol,
+        expires_at: u64,
+    ) -> Result<(), Error> {
+        requester.require_auth();
+        if amount <= 0 {
+            return Err(Error::InvalidAmount);
+        }
+        if env
+            .storage()
+            .persistent()
+            .has(&DataKey::Reservation(request_id.clone()))
+        {
+            return Err(Error::RequestAlreadyExists);
+        }
+        let now = env.ledger().timestamp();
+        if expires_at == 0 {
+            return Err(Error::MissingExpiry);
+        }
+        if expires_at <= now {
+            return Err(Error::InvalidExpiry);
+        }
+
+        let mut allocation = Self::read_allocation(&env, allocation_id)?;
+        if !allocation.active {
+            return Err(Error::AllocationInactive);
+        }
+        if !Self::read_bool(&env, DataKey::Recipient(recipient.clone())) {
+            return Err(Error::RecipientNotApproved);
+        }
+        if !Self::read_bool(
+            &env,
+            DataKey::AllocationRecipient(allocation_id, recipient.clone()),
+        ) {
+            return Err(Error::RecipientNotAllowed);
+        }
+        if !Self::read_bool(
+            &env,
+            DataKey::AllocationCategory(allocation_id, category.clone()),
+        ) {
+            return Err(Error::CategoryNotAllowed);
+        }
+        let policy: Policy = env
+            .storage()
+            .persistent()
+            .get(&DataKey::Policy(allocation_id))
+            .ok_or(Error::AllocationNotFound)?;
+        if amount > policy.max_single_payment {
+            return Err(Error::PaymentExceedsLimit);
+        }
+        let available = allocation.limit
+            - allocation.reserved
+            - allocation.spent
+            - allocation.protected_reserve_floor;
+        if available < amount {
+            return Err(Error::InsufficientAvailableFunds);
+        }
+
+        allocation.reserved += amount;
+        env.storage()
+            .persistent()
+            .set(&DataKey::Allocation(allocation_id), &allocation);
+        let reservation = Reservation {
+            request_id: request_id.clone(),
+            allocation_id,
+            requester,
+            recipient,
+            amount,
+            category,
+            created_at: now,
+            expires_at,
+            status: ReservationStatus::Pending,
+            settlement_ref: None,
+        };
+        env.storage()
+            .persistent()
+            .set(&DataKey::Reservation(request_id.clone()), &reservation);
+        ReservationCreated {
+            request_id,
+            allocation_id,
+            amount,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    pub fn approve(env: Env, approver: Address, request_id: BytesN<32>) -> Result<(), Error> {
+        approver.require_auth();
+        if !Self::read_bool(&env, DataKey::Approver(approver.clone())) {
+            return Err(Error::Unauthorized);
+        }
+        let mut reservation = Self::read_reservation(&env, request_id.clone())?;
+        if reservation.status != ReservationStatus::Pending {
+            return Err(Error::InvalidReservationState);
+        }
+        if env.ledger().timestamp() >= reservation.expires_at {
+            return Err(Error::PaymentExpired);
+        }
+        reservation.status = ReservationStatus::Approved;
+        env.storage()
+            .persistent()
+            .set(&DataKey::Reservation(request_id.clone()), &reservation);
+        ReservationApproved {
+            request_id,
+            approver,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    pub fn reject(
+        env: Env,
+        approver: Address,
+        request_id: BytesN<32>,
+        reason: Symbol,
+    ) -> Result<(), Error> {
+        approver.require_auth();
+        if !Self::read_bool(&env, DataKey::Approver(approver.clone())) {
+            return Err(Error::Unauthorized);
+        }
+        let mut reservation = Self::read_reservation(&env, request_id.clone())?;
+        if reservation.status != ReservationStatus::Pending {
+            return Err(Error::InvalidReservationState);
+        }
+        Self::release_internal(
+            &env,
+            &mut reservation,
+            ReservationStatus::Rejected,
+            reason.clone(),
+        )?;
+        ReservationRejected {
+            request_id,
+            approver,
+            reason,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    pub fn cancel(env: Env, requester: Address, request_id: BytesN<32>) -> Result<(), Error> {
+        requester.require_auth();
+        let mut reservation = Self::read_reservation(&env, request_id.clone())?;
+        if reservation.requester != requester {
+            return Err(Error::Unauthorized);
+        }
+        if !matches!(
+            reservation.status,
+            ReservationStatus::Pending | ReservationStatus::Approved
+        ) {
+            return Err(Error::InvalidReservationState);
+        }
+        Self::release_internal(
+            &env,
+            &mut reservation,
+            ReservationStatus::Released,
+            symbol_short!("cancelled"),
+        )?;
+        ReservationReleased {
+            request_id,
+            reason: symbol_short!("cancelled"),
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    pub fn expire(env: Env, request_id: BytesN<32>) -> Result<(), Error> {
+        let mut reservation = Self::read_reservation(&env, request_id.clone())?;
+        if !matches!(
+            reservation.status,
+            ReservationStatus::Pending | ReservationStatus::Approved
+        ) {
+            return Err(Error::InvalidReservationState);
+        }
+        if env.ledger().timestamp() < reservation.expires_at {
+            return Err(Error::PaymentNotExpired);
+        }
+        Self::release_internal(
+            &env,
+            &mut reservation,
+            ReservationStatus::Expired,
+            symbol_short!("expired"),
+        )?;
+        ReservationExpired { request_id }.publish(&env);
+        Ok(())
+    }
+
+    pub fn fail(
+        env: Env,
+        operator: Address,
+        request_id: BytesN<32>,
+        reason: Symbol,
+    ) -> Result<(), Error> {
+        operator.require_auth();
+        if !Self::read_bool(&env, DataKey::SettlementOperator(operator.clone())) {
+            return Err(Error::Unauthorized);
+        }
+        let mut reservation = Self::read_reservation(&env, request_id.clone())?;
+        if reservation.status != ReservationStatus::Approved {
+            return Err(Error::InvalidReservationState);
+        }
+        Self::release_internal(
+            &env,
+            &mut reservation,
+            ReservationStatus::Failed,
+            reason.clone(),
+        )?;
+        ReservationFailed {
+            request_id,
+            operator,
+            reason,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    pub fn settle(
+        env: Env,
+        operator: Address,
+        request_id: BytesN<32>,
+        settlement_ref: BytesN<32>,
+    ) -> Result<(), Error> {
+        operator.require_auth();
+        if !Self::read_bool(&env, DataKey::SettlementOperator(operator.clone())) {
+            return Err(Error::Unauthorized);
+        }
+        let mut reservation = Self::read_reservation(&env, request_id.clone())?;
+        if reservation.status != ReservationStatus::Approved {
+            return Err(Error::InvalidReservationState);
+        }
+        let asset = Self::read_asset(&env)?;
+        let client = token::Client::new(&env, &asset);
+        let balance = client.balance(&env.current_contract_address());
+        if balance < reservation.amount {
+            return Err(Error::ContractNotFunded);
+        }
+        client.transfer(
+            &env.current_contract_address(),
+            &reservation.recipient,
+            &reservation.amount,
+        );
+
+        let mut allocation = Self::read_allocation(&env, reservation.allocation_id)?;
+        allocation.reserved -= reservation.amount;
+        allocation.spent += reservation.amount;
+        env.storage()
+            .persistent()
+            .set(&DataKey::Allocation(reservation.allocation_id), &allocation);
+
+        reservation.status = ReservationStatus::Settled;
+        reservation.settlement_ref = Some(settlement_ref.clone());
+        env.storage()
+            .persistent()
+            .set(&DataKey::Reservation(request_id.clone()), &reservation);
+        SettlementConfirmed {
+            request_id,
+            allocation_id: reservation.allocation_id,
+            amount: reservation.amount,
+            settlement_ref,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    pub fn get_allocation(env: Env, allocation_id: u32) -> Result<Allocation, Error> {
+        Self::read_allocation(&env, allocation_id)
+    }
+
+    pub fn get_policy(env: Env, allocation_id: u32) -> Result<Policy, Error> {
+        Self::read_policy(&env, allocation_id)
+    }
+
+    pub fn get_reservation(env: Env, request_id: BytesN<32>) -> Result<Reservation, Error> {
+        Self::read_reservation(&env, request_id)
+    }
+
+    pub fn list_allocation_ids(env: Env) -> Result<Vec<u32>, Error> {
+        Self::read_admin(&env)?;
+        let next: u32 = env
+            .storage()
+            .instance()
+            .get(&DataKey::NextAllocationId)
+            .unwrap_or(1);
+        let mut ids = Vec::new(&env);
+        let mut id = 1;
+        while id < next {
+            if env.storage().persistent().has(&DataKey::Allocation(id)) {
+                ids.push_back(id);
+            }
+            id += 1;
+        }
+        Ok(ids)
+    }
+
+    fn read_admin(env: &Env) -> Result<Address, Error> {
+        env.storage()
+            .instance()
+            .get(&DataKey::Admin)
+            .ok_or(Error::NotInitialized)
+    }
+
+    fn read_asset(env: &Env) -> Result<Address, Error> {
+        env.storage()
+            .instance()
+            .get(&DataKey::Asset)
+            .ok_or(Error::NotInitialized)
+    }
+
+    fn require_admin(env: &Env, caller: &Address) -> Result<(), Error> {
+        let admin = Self::read_admin(env)?;
+        caller.require_auth();
+        if *caller != admin {
+            return Err(Error::Unauthorized);
+        }
+        Ok(())
+    }
+
+    fn read_bool(env: &Env, key: DataKey) -> bool {
+        env.storage().persistent().get(&key).unwrap_or(false)
+    }
+
+    fn read_allocation(env: &Env, allocation_id: u32) -> Result<Allocation, Error> {
+        env.storage()
+            .persistent()
+            .get(&DataKey::Allocation(allocation_id))
+            .ok_or(Error::AllocationNotFound)
+    }
+
+    fn read_policy(env: &Env, allocation_id: u32) -> Result<Policy, Error> {
+        env.storage()
+            .persistent()
+            .get(&DataKey::Policy(allocation_id))
+            .ok_or(Error::AllocationNotFound)
+    }
+
+    fn read_reservation(env: &Env, request_id: BytesN<32>) -> Result<Reservation, Error> {
+        env.storage()
+            .persistent()
+            .get(&DataKey::Reservation(request_id))
+            .ok_or(Error::ReservationNotFound)
+    }
+
+    fn validate_limits(
+        limit: i128,
+        protected_reserve_floor: i128,
+        max_single_payment: i128,
+    ) -> Result<(), Error> {
+        if limit <= 0 || max_single_payment <= 0 {
+            return Err(Error::InvalidAmount);
+        }
+        if protected_reserve_floor < 0 || protected_reserve_floor > limit {
+            return Err(Error::InvalidReserveFloor);
+        }
+        if max_single_payment > limit - protected_reserve_floor {
+            return Err(Error::InvalidPaymentLimit);
+        }
+        Ok(())
+    }
+
+    fn release_internal(
+        env: &Env,
+        reservation: &mut Reservation,
+        status: ReservationStatus,
+        reason: Symbol,
+    ) -> Result<(), Error> {
+        let mut allocation = Self::read_allocation(env, reservation.allocation_id)?;
+        if allocation.reserved < reservation.amount {
+            return Err(Error::InvalidReservationState);
+        }
+        allocation.reserved -= reservation.amount;
+        reservation.status = status;
+        env.storage()
+            .persistent()
+            .set(&DataKey::Allocation(reservation.allocation_id), &allocation);
+        env.storage().persistent().set(
+            &DataKey::Reservation(reservation.request_id.clone()),
+            reservation,
+        );
+        ReservationReleased {
+            request_id: reservation.request_id.clone(),
+            reason,
+        }
+        .publish(env);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use soroban_sdk::{
+        testutils::{Address as _, Ledger},
+        token::StellarAssetClient,
+    };
+
+    fn setup() -> (
+        Env,
+        TreasuryContractClient<'static>,
+        Address,
+        Address,
+        Address,
+        Address,
+    ) {
+        let env = Env::default();
+        env.mock_all_auths();
+        let admin = Address::generate(&env);
+        let requester = Address::generate(&env);
+        let approver = Address::generate(&env);
+        let recipient = Address::generate(&env);
+        let asset_admin = Address::generate(&env);
+        let asset = env
+            .register_stellar_asset_contract_v2(asset_admin.clone())
+            .address();
+        let token_admin = StellarAssetClient::new(&env, &asset);
+        token_admin.mint(&admin, &1_000_000i128);
+        let contract_id = env.register(TreasuryContract, ());
+        let client = TreasuryContractClient::new(&env, &contract_id);
+        client.initialize(&admin, &asset);
+        client.set_approver(&admin, &approver, &true);
+        client.set_settlement_operator(&admin, &admin, &true);
+        client.set_recipient_approval(&admin, &recipient, &true);
+        let allocation_id =
+            client.create_allocation(&admin, &symbol_short!("alpha"), &1_000i128, &0, &1_000i128);
+        client.set_allocation_recipient(&admin, &allocation_id, &recipient, &true);
+        client.set_allocation_category(&admin, &allocation_id, &symbol_short!("dev"), &true);
+        client.deposit(&admin, &100_000i128);
+        (env, client, admin, requester, approver, recipient)
+    }
+
+    fn request_id(env: &Env, value: u8) -> BytesN<32> {
+        BytesN::from_array(env, &[value; 32])
+    }
+
+    #[test]
+    fn reserves_approves_and_settles() {
+        let (env, client, _admin, requester, approver, recipient) = setup();
+        let request = request_id(&env, 1);
+        client.reserve(
+            &requester,
+            &request,
+            &1,
+            &recipient,
+            &400,
+            &symbol_short!("dev"),
+            &100,
+        );
+        let allocation = client.get_allocation(&1);
+        assert_eq!(allocation.reserved, 400);
+        client.approve(&approver, &request);
+        client.settle(&_admin, &request, &request_id(&env, 9));
+        let allocation = client.get_allocation(&1);
+        assert_eq!(allocation.reserved, 0);
+        assert_eq!(allocation.spent, 400);
+        assert_eq!(
+            client.get_reservation(&request).status,
+            ReservationStatus::Settled
+        );
+        let duplicate = client
+            .try_settle(&_admin, &request, &request_id(&env, 10))
+            .unwrap_err();
+        assert_eq!(duplicate, Ok(Error::InvalidReservationState));
+    }
+
+    #[test]
+    fn prevents_two_reservations_from_exceeding_available_funds() {
+        let (env, client, _admin, requester, _approver, recipient) = setup();
+        client.reserve(
+            &requester,
+            &request_id(&env, 1),
+            &1,
+            &recipient,
+            &600,
+            &symbol_short!("dev"),
+            &100,
+        );
+        let error = client
+            .try_reserve(
+                &requester,
+                &request_id(&env, 2),
+                &1,
+                &recipient,
+                &401,
+                &symbol_short!("dev"),
+                &100,
+            )
+            .unwrap_err();
+        assert_eq!(error, Ok(Error::InsufficientAvailableFunds));
+    }
+
+    #[test]
+    fn protected_reserve_floor_reduces_available_capacity() {
+        let (env, client, admin, requester, _approver, recipient) = setup();
+        client.configure_allocation(&admin, &1, &symbol_short!("alpha"), &1_000, &200, &true);
+        assert_eq!(client.available_amount(&1), 800);
+        let error = client
+            .try_reserve(
+                &requester,
+                &request_id(&env, 1),
+                &1,
+                &recipient,
+                &801,
+                &symbol_short!("dev"),
+                &100,
+            )
+            .unwrap_err();
+        assert_eq!(error, Ok(Error::InsufficientAvailableFunds));
+        client.reserve(
+            &requester,
+            &request_id(&env, 2),
+            &1,
+            &recipient,
+            &800,
+            &symbol_short!("dev"),
+            &100,
+        );
+        assert_eq!(client.available_amount(&1), 0);
+    }
+
+    #[test]
+    fn rejects_unauthorized_recipient_and_category() {
+        let (env, client, _admin, requester, _approver, recipient) = setup();
+        let other_recipient = Address::generate(&env);
+        let recipient_error = client
+            .try_reserve(
+                &requester,
+                &request_id(&env, 1),
+                &1,
+                &other_recipient,
+                &10,
+                &symbol_short!("dev"),
+                &100,
+            )
+            .unwrap_err();
+        assert_eq!(recipient_error, Ok(Error::RecipientNotApproved));
+        let category_error = client
+            .try_reserve(
+                &requester,
+                &request_id(&env, 2),
+                &1,
+                &recipient,
+                &10,
+                &symbol_short!("ops"),
+                &100,
+            )
+            .unwrap_err();
+        assert_eq!(category_error, Ok(Error::CategoryNotAllowed));
+    }
+
+    #[test]
+    fn cancellation_and_expiry_release_reservation() {
+        let (env, client, _admin, requester, _approver, recipient) = setup();
+        let first = request_id(&env, 1);
+        client.reserve(
+            &requester,
+            &first,
+            &1,
+            &recipient,
+            &100,
+            &symbol_short!("dev"),
+            &100,
+        );
+        client.cancel(&requester, &first);
+        assert_eq!(client.get_allocation(&1).reserved, 0);
+        let second = request_id(&env, 2);
+        client.reserve(
+            &requester,
+            &second,
+            &1,
+            &recipient,
+            &100,
+            &symbol_short!("dev"),
+            &100,
+        );
+        env.ledger().set_timestamp(100);
+        client.expire(&second);
+        assert_eq!(
+            client.get_reservation(&second).status,
+            ReservationStatus::Expired
+        );
+        assert_eq!(client.get_allocation(&1).reserved, 0);
+    }
+
+    #[test]
+    fn failed_settlement_releases_reservation() {
+        let (env, client, admin, requester, approver, recipient) = setup();
+        let request = request_id(&env, 3);
+        client.reserve(
+            &requester,
+            &request,
+            &1,
+            &recipient,
+            &100,
+            &symbol_short!("dev"),
+            &100,
+        );
+        client.approve(&approver, &request);
+        client.fail(&admin, &request, &symbol_short!("network"));
+        assert_eq!(client.get_allocation(&1).reserved, 0);
+        assert_eq!(client.get_allocation(&1).spent, 0);
+        assert_eq!(
+            client.get_reservation(&request).status,
+            ReservationStatus::Failed
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_amount_and_allocation_state() {
+        let (env, client, admin, requester, _approver, recipient) = setup();
+        let amount_error = client
+            .try_reserve(
+                &requester,
+                &request_id(&env, 4),
+                &1,
+                &recipient,
+                &0,
+                &symbol_short!("dev"),
+                &100,
+            )
+            .unwrap_err();
+        assert_eq!(amount_error, Ok(Error::InvalidAmount));
+
+        client.configure_allocation(&admin, &1, &symbol_short!("alpha"), &1_000, &0, &false);
+        let inactive_error = client
+            .try_reserve(
+                &requester,
+                &request_id(&env, 5),
+                &1,
+                &recipient,
+                &10,
+                &symbol_short!("dev"),
+                &100,
+            )
+            .unwrap_err();
+        assert_eq!(inactive_error, Ok(Error::AllocationInactive));
+
+        let missing_error = client
+            .try_reserve(
+                &requester,
+                &request_id(&env, 6),
+                &99,
+                &recipient,
+                &10,
+                &symbol_short!("dev"),
+                &100,
+            )
+            .unwrap_err();
+        assert_eq!(missing_error, Ok(Error::AllocationNotFound));
+    }
+
+    #[test]
+    fn duplicate_request_id_is_rejected() {
+        let (env, client, _admin, requester, _approver, recipient) = setup();
+        let request = request_id(&env, 1);
+        client.reserve(
+            &requester,
+            &request,
+            &1,
+            &recipient,
+            &100,
+            &symbol_short!("dev"),
+            &100,
+        );
+        let error = client
+            .try_reserve(
+                &requester,
+                &request,
+                &1,
+                &recipient,
+                &100,
+                &symbol_short!("dev"),
+                &100,
+            )
+            .unwrap_err();
+        assert_eq!(error, Ok(Error::RequestAlreadyExists));
+    }
+}
