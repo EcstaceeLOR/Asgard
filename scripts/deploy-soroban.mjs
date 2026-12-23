@@ -88,7 +88,11 @@ async function deployContract(wasm) {
     timeoutInSeconds: 180,
   });
   const sent = await deployment.signAndSend();
-  const contractId = typeof sent.result === "string" ? sent.result : String(sent.result);
+  const contractId = typeof sent.result === "string"
+    ? sent.result
+    : typeof sent.result?.contractId === "function"
+      ? sent.result.contractId()
+      : String(sent.result);
   const transactionHash = sent.sendTransactionResponse?.hash || null;
   if (!/^C[A-Z2-7]{55}$/.test(contractId)) throw new Error(`Soroban deploy did not return a contract ID: ${contractId}`);
   return {
