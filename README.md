@@ -194,6 +194,30 @@ The smoke flow creates a real request, approves it, reserves and settles it thro
 - `confirmed settlement must include a Stellar transaction hash`: inspect the Soroban RPC response and signer/network configuration; never edit the database to manufacture evidence.
 - Rust contract commands unavailable: install the pinned Rust/Soroban toolchain, then rerun `npm run contract:test`; the TypeScript/API checks remain independently runnable.
 
+## Deployment
+
+Issue #15 keeps deployment explicit and evidence-backed. Contract deployment is never run with a placeholder signer or asset. After building the pinned WASM, provide a funded Stellar Testnet signer and the real Soroban asset contract address through the runtime environment:
+
+```bash
+export STELLAR_SIGNER_SECRET='S...'
+export SOROBAN_ASSET_CONTRACT_ID='C...'
+npm run contract:deploy
+```
+
+`npm run contract:deploy` uploads and deploys `asgard_treasury.wasm`, initializes the contract, enables the signer as approver and settlement operator, mirrors active allocations/policies/categories/approved recipients from PostgreSQL, registers the contract and asset contract ID in PostgreSQL, and prints the deployment transaction evidence. It refuses public-network deployment unless `ALLOW_PUBLIC_DEPLOYMENT=1` is explicitly set.
+
+The frontend is a separate Vercel project rooted at `web/`:
+
+```bash
+cd web
+vercel link
+vercel env add ASGARD_API_ORIGIN production
+vercel env add NEXT_PUBLIC_ASGARD_USER_ID production
+vercel --prod
+```
+
+`ASGARD_API_ORIGIN` must be the HTTPS URL of the deployed Asgard API; do not deploy production with the localhost default. `NEXT_PUBLIC_ASGARD_USER_ID` is only a local workflow fallback and must be replaced by real authentication before exposing mutation routes publicly. The Vercel project configuration lives in `web/vercel.json`.
+
 Every response uses a stable JSON envelope with a request ID. Monetary values are stored in lossless base units and returned as strings or `bigint` values inside the application boundary. The API and UI expose Soroban evidence without moving financial authority out of the contract.
 
 Issue #3 adds the Soroban treasury contract under `contracts/treasury`. Its local checks can be run with:

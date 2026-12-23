@@ -5,12 +5,12 @@ import { Activity, BarChart3, CalendarClock, CheckCircle2, CircleDollarSign, Lay
 import { usePathname } from "next/navigation";
 import { useState } from "react";
 
-const items = [
+const items: Array<{ href: string; label: string; icon: typeof LayoutDashboard; badge?: string }> = [
   { href: "/", label: "Overview", icon: LayoutDashboard },
   { href: "/allocations", label: "Allocations", icon: WalletCards },
   { href: "/payments", label: "Payments", icon: CircleDollarSign },
   { href: "/reservations", label: "Reservations", icon: CalendarClock },
-  { href: "/approvals", label: "Approvals", icon: CheckCircle2, badge: "Live next" },
+  { href: "/approvals", label: "Approvals", icon: CheckCircle2 },
   { href: "/activity", label: "Activity", icon: Activity },
   { href: "/reports", label: "Reports", icon: BarChart3 },
   { href: "/settings", label: "Settings", icon: Settings2 },
