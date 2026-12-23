@@ -1,0 +1,57 @@
+import "dotenv/config";
+import { z } from "zod";
+import type { StellarNetwork } from "../domain/types.js";
+
+const stellarPublicKey = z.string().regex(/^G[A-Z2-7]{55}$/, "must be a Stellar public key");
+const sorobanContractId = z.string().regex(/^C[A-Z2-7]{55}$/, "must be a Soroban contract ID");
+
+const envSchema = z.object({
+  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+  DATABASE_URL: z.string().url().or(z.string().startsWith("postgres://")).or(z.string().startsWith("postgresql://")),
+  STELLAR_NETWORK: z.enum(["testnet", "public"]).default("testnet"),
+  STELLAR_HORIZON_URL: z.string().url(),
+  SOROBAN_RPC_URL: z.string().url(),
+  SOROBAN_CONTRACT_ID: sorobanContractId,
+  TREASURY_ASSET_CODE: z.string().trim().min(1).max(12),
+  TREASURY_ASSET_ISSUER: stellarPublicKey,
+  TREASURY_ASSET_DECIMALS: z.coerce.number().int().min(0).max(7),
+});
+
+export interface AppConfig {
+  nodeEnv: "development" | "test" | "production";
+  port: number;
+  databaseUrl: string;
+  stellarNetwork: StellarNetwork;
+  stellarHorizonUrl: string;
+  sorobanRpcUrl: string;
+  sorobanContractId: string;
+  treasuryAsset: {
+    code: string;
+    issuer: string;
+    decimals: number;
+  };
+}
+
+export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
+  const parsed = envSchema.safeParse(source);
+  if (!parsed.success) {
+    const problems = parsed.error.issues.map((issue) => `${issue.path.join(".") || "environment"}: ${issue.message}`);
+    throw new Error(`Invalid environment configuration\n${problems.join("\n")}`);
+  }
+
+  return {
+    nodeEnv: parsed.data.NODE_ENV,
+    port: parsed.data.PORT,
+    databaseUrl: parsed.data.DATABASE_URL,
+    stellarNetwork: parsed.data.STELLAR_NETWORK,
+    stellarHorizonUrl: parsed.data.STELLAR_HORIZON_URL,
+    sorobanRpcUrl: parsed.data.SOROBAN_RPC_URL,
+    sorobanContractId: parsed.data.SOROBAN_CONTRACT_ID,
+    treasuryAsset: {
+      code: parsed.data.TREASURY_ASSET_CODE,
+      issuer: parsed.data.TREASURY_ASSET_ISSUER,
+      decimals: parsed.data.TREASURY_ASSET_DECIMALS,
+    },
+  };
+}
