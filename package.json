@@ -15,6 +15,7 @@
     "test": "tsx --test test/**/*.test.ts",
     "integration:test": "tsx --test test/integration.test.ts",
     "check": "npm run typecheck && npm test && npm run build && npm run web:build",
+    "contract:deploy": "npm run contract:build && node scripts/deploy-soroban.mjs",
     "db:migrate": "tsx src/db/migrate.ts",
     "db:seed": "tsx src/db/seed.ts",
     "web:dev": "npm --prefix web run dev",
