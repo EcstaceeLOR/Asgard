@@ -1,0 +1,119 @@
+"use client";
+
+import { ArrowUpRight, Check, CircleAlert, ExternalLink, FolderKanban, Info, LockKeyhole, Sparkles } from "lucide-react";
+import Link from "next/link";
+import { useEffect, useMemo, useState } from "react";
+import { ActivityTransaction, Allocation, AllocationDetails, TreasuryActivity, TreasuryOverview, apiGet, asBigInt, formatDate, formatMoney } from "../lib/api";
+import { AppShell, UserChip } from "./navigation";
+
+function Header({ title, subtitle }: { title: string; subtitle: string }) {
+  return <div className="topbar"><div><div className="eyebrow">Asgard / Treasury control</div><h1>{title}</h1><p className="subtitle">{subtitle}</p></div><UserChip /></div>;
+}
+
+function LoadingPanel({ label = "Loading live treasury state…" }: { label?: string }) {
+  return <div className="panel panel-pad"><div className="skeleton" style={{ width: "34%", marginBottom: 12 }} /><div className="skeleton" style={{ width: "70%" }} /><p className="responsive-note">{label}</p></div>;
+}
+
+function ErrorPanel({ message, onRetry }: { message: string; onRetry: () => void }) {
+  return <div className="panel panel-pad empty-state error-state"><CircleAlert size={24} style={{ marginBottom: 8 }} /><p>{message}</p><button className="button secondary" style={{ marginTop: 14 }} onClick={onRetry}>Retry</button></div>;
+}
+
+function StatusPill({ status }: { status: string }) {
+  const normalized = status.toLowerCase();
+  const className = normalized.includes("settled") ? "status-settled" : normalized.includes("fail") || normalized.includes("reject") || normalized.includes("expir") ? "status-failed" : "status-pending";
+  return <span className={`status-pill ${className}`}>{status.replaceAll("_", " ")}</span>;
+}
+
+function allocationAvailable(item: Allocation): bigint {
+  const available = asBigInt(item.limitAmount) - asBigInt(item.reservedAmount) - asBigInt(item.spentAmount) - asBigInt(item.protectedReserveFloor);
+  return available > 0n ? available : 0n;
+}
+
+function AllocationCard({ allocation, code, decimals }: { allocation: Allocation; code: string; decimals: number }) {
+  const limit = asBigInt(allocation.limitAmount);
+  const committed = asBigInt(allocation.reservedAmount) + asBigInt(allocation.spentAmount);
+  const percentage = limit > 0n ? Math.min(100, Number((committed * 100n) / limit)) : 0;
+  return <Link href={`/allocations?id=${allocation.id}`} className="allocation-row">
+    <div className="allocation-icon"><FolderKanban size={19} /></div>
+    <div><strong>{allocation.name}</strong><p>{allocation.description || "No description provided"}</p></div>
+    <div className="allocation-amount"><strong>{formatMoney(limit, decimals, code)}</strong><span>{formatMoney(allocationAvailable(allocation), decimals, code)} available</span><div className="progress"><span style={{ width: `${percentage}%` }} /></div><div className="progress-label"><span>{percentage}% committed</span><ArrowUpRight size={13} /></div></div>
+  </Link>;
+}
+
+function Kpi({ label, value, code, decimals, tone }: { label: string; value: bigint; code: string; decimals: number; tone?: "primary" }) {
+  return <div className={`panel kpi${tone === "primary" ? " kpi-primary" : ""}`}><span className="kpi-label">{label}</span><strong className="kpi-value">{formatMoney(value, decimals, code)}</strong><span className="kpi-meta">{tone === "primary" ? "Allocated capacity from configured budgets" : "Derived from persisted treasury state"}</span></div>;
+}
+
+function ActivityChart({ activity, decimals, code }: { activity: TreasuryActivity; decimals: number; code: string }) {
+  const max = Math.max(1, ...activity.months.flatMap((month) => [Number(asBigInt(month.settledAmount)), Number(asBigInt(month.committedAmount))]));
+  if (activity.months.length === 0) return <div className="empty-state">No monthly activity has been recorded yet.</div>;
+  return <>
+    <div className="activity-chart" aria-label="Monthly settlement activity chart">
+      {activity.months.map((month) => <div className="chart-column" key={month.month} title={`${month.month}: ${formatMoney(month.settledAmount, decimals, code)} settled, ${formatMoney(month.committedAmount, decimals, code)} committed`}><span className="chart-bar" style={{ height: `${Math.max(3, Number(asBigInt(month.settledAmount)) / max * 100)}%` }} /><span className="chart-bar secondary" style={{ height: `${Math.max(3, Number(asBigInt(month.committedAmount)) / max * 100)}%` }} /><span className="chart-label">{month.month}</span></div>)}
+    </div>
+    <div className="legend"><span><i className="dot" />Settled</span><span><i className="dot violet" />Committed</span></div>
+  </>;
+}
+
+function TransactionList({ transactions, decimals, code }: { transactions: ActivityTransaction[]; decimals: number; code: string }) {
+  if (transactions.length === 0) return <div className="empty-state">No payment requests have been recorded yet. Completed transactions will appear here after the API records them.</div>;
+  return <div className="transaction-list">{transactions.slice(0, 5).map((transaction) => <div className="transaction-row" key={transaction.id}><div className="transaction-icon"><ArrowUpRight size={16} /></div><div><strong>{transaction.purpose}</strong><span>{transaction.allocationName || "Unallocated"} · {transaction.recipientName || "Recipient unavailable"} · {formatDate(transaction.occurredAt)}</span></div><div className="transaction-amount"><strong>{formatMoney(transaction.amount, decimals, code)}</strong><StatusPill status={transaction.status} /></div></div>)}</div>;
+}
+
+function PolicyPanel({ allocations, details }: { allocations: Allocation[]; details: AllocationDetails | null }) {
+  const protectedCount = allocations.filter((allocation) => asBigInt(allocation.protectedReserveFloor) > 0n).length;
+  return <div className="panel panel-pad policy-panel"><div className="panel-heading"><div><h2>Policy guardrails</h2><p>{details ? `${details.allocation.name} · policy v${details.policy?.version ?? "not configured"}` : "Persisted controls protecting every allocation"}</p></div><Sparkles size={22} color="#d5a6ff" /></div>{details?.policy ? <div className="policy-list"><div className="policy-item"><Check size={16} /><span>Single-payment limit is {formatMoney(details.policy.maxSinglePaymentAmount, 7, "USDC")}.</span></div><div className="policy-item"><Check size={16} /><span>{details.policy.requiresApproval ? "Human approval is required before settlement." : "Approval is not required by this allocation."}</span></div><div className="policy-item"><Check size={16} /><span>{details.policy.enforceReserveFloor ? "Protected reserve floor is enforced on-chain." : "Protected reserve floor enforcement is disabled."}</span></div></div> : <div className="empty-state">Select an allocation to inspect its policy configuration. {allocations.length} allocation{allocations.length === 1 ? "" : "s"} loaded; {protectedCount} protect a reserve floor.</div>}</div>;
+}
+
+export function OverviewPage() {
+  const [overview, setOverview] = useState<TreasuryOverview | null>(null);
+  const [activity, setActivity] = useState<TreasuryActivity | null>(null);
+  const [selectedDetails, setSelectedDetails] = useState<AllocationDetails | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    Promise.all([apiGet<TreasuryOverview>("/api/v1/treasury", controller.signal), apiGet<TreasuryActivity>("/api/v1/activity", controller.signal)])
+      .then(([treasury, currentActivity]) => { setOverview(treasury); setActivity(currentActivity); setError(null); })
+      .catch((reason: unknown) => { if ((reason as { name?: string }).name !== "AbortError") setError(reason instanceof Error ? reason.message : "Could not load treasury data"); });
+    return () => controller.abort();
+  }, [retry]);
+  useEffect(() => {
+    const first = overview?.allocations[0];
+    if (!first) return;
+    const controller = new AbortController();
+    apiGet<AllocationDetails>(`/api/v1/allocations/${first.id}`, controller.signal).then(setSelectedDetails).catch(() => setSelectedDetails(null));
+    return () => controller.abort();
+  }, [overview]);
+  return <AppShell><Header title="Good morning, team" subtitle="Your treasury overview, reconciled from Asgard's live API state." />{error ? <ErrorPanel message={error} onRetry={() => setRetry((value) => value + 1)} /> : !overview || !activity ? <LoadingPanel /> : <>
+    <section className="kpi-grid" aria-label="Treasury balances"><Kpi label="Allocated capacity" value={overview.allocations.reduce((sum, item) => sum + asBigInt(item.limitAmount), 0n)} code={overview.asset.code} decimals={overview.asset.decimals} tone="primary" /><Kpi label="Available" value={overview.allocations.reduce((sum, item) => sum + allocationAvailable(item), 0n)} code={overview.asset.code} decimals={overview.asset.decimals} /><Kpi label="Reserved" value={overview.allocations.reduce((sum, item) => sum + asBigInt(item.reservedAmount), 0n)} code={overview.asset.code} decimals={overview.asset.decimals} /><Kpi label="Spent" value={overview.allocations.reduce((sum, item) => sum + asBigInt(item.spentAmount), 0n)} code={overview.asset.code} decimals={overview.asset.decimals} /></section>
+    <div className="overview-grid"><section className="panel panel-pad"><div className="panel-heading"><div><h2>Budget allocations</h2><p>Live limits, commitments, and available capacity</p></div><Link href="/allocations" className="button">View allocations</Link></div><div className="allocation-list">{overview.allocations.length ? overview.allocations.map((allocation) => <AllocationCard key={allocation.id} allocation={allocation} code={overview.asset.code} decimals={overview.asset.decimals} />) : <div className="empty-state">No allocations are configured for this treasury.</div>}</div></section><PolicyPanel allocations={overview.allocations} details={selectedDetails} /></div>
+    <div className="overview-lower"><section className="panel panel-pad"><div className="panel-heading"><div><h2>Transaction activity</h2><p>Amounts grouped from persisted payment requests</p></div></div><ActivityChart activity={activity} decimals={overview.asset.decimals} code={overview.asset.code} /></section><section className="panel panel-pad"><div className="panel-heading"><div><h2>Recent transactions</h2><p>Nothing is shown unless the API has recorded it</p></div><Link href="/activity" className="button secondary">View activity</Link></div><TransactionList transactions={activity.transactions} decimals={overview.asset.decimals} code={overview.asset.code} /></section></div>
+  </>}</AppShell>;
+}
+
+export function AllocationsPage() {
+  const [overview, setOverview] = useState<TreasuryOverview | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [details, setDetails] = useState<AllocationDetails | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    apiGet<TreasuryOverview>("/api/v1/treasury", controller.signal).then((data) => {
+      setOverview(data);
+      const requestedId = new URLSearchParams(window.location.search).get("id");
+      setSelectedId((current) => current || data.allocations.find((allocation) => allocation.id === requestedId)?.id || data.allocations[0]?.id || null);
+    }).catch((reason: unknown) => { if ((reason as { name?: string }).name !== "AbortError") setError(reason instanceof Error ? reason.message : "Could not load allocations"); });
+    return () => controller.abort();
+  }, []);
+  useEffect(() => {
+    if (!selectedId) return;
+    const controller = new AbortController();
+    apiGet<AllocationDetails>(`/api/v1/allocations/${selectedId}`, controller.signal).then(setDetails).catch((reason: unknown) => { if ((reason as { name?: string }).name !== "AbortError") setError(reason instanceof Error ? reason.message : "Could not load allocation details"); });
+    return () => controller.abort();
+  }, [selectedId]);
+  if (error) return <AppShell><Header title="Budgets & allocations" subtitle="Inspect live budget state and policy controls." /><ErrorPanel message={error} onRetry={() => window.location.reload()} /></AppShell>;
+  if (!overview) return <AppShell><Header title="Budgets & allocations" subtitle="Inspect live budget state and policy controls." /><LoadingPanel /></AppShell>;
+  const total = overview.allocations.reduce((sum, item) => sum + asBigInt(item.limitAmount), 0n);
+  return <AppShell><Header title="Budgets & allocations" subtitle="Inspect live budget state and policy controls." /><div className="allocation-layout"><section className="panel panel-pad"><div className="panel-heading"><div><h2>Allocations ({overview.allocations.length})</h2><p>Budgets are loaded from PostgreSQL and remain the source for this view.</p></div><button className="button" disabled aria-disabled="true">New allocation</button></div><div className="allocation-table"><div className="table-header"><span>Allocation</span><span>Budget</span><span>Available</span><span>Reserved</span><span>Spent</span></div>{overview.allocations.map((allocation) => { const selected = allocation.id === selectedId; return <button key={allocation.id} className={`table-row${selected ? " selected" : ""}`} onClick={() => setSelectedId(allocation.id)}><div style={{ textAlign: "left" }}><strong>{allocation.name}</strong><p>{allocation.description || "No description"}</p></div><span>{formatMoney(allocation.limitAmount, overview.asset.decimals, overview.asset.code)}</span><span style={{ color: "var(--mint)" }}>{formatMoney(allocationAvailable(allocation), overview.asset.decimals, overview.asset.code)}</span><span>{formatMoney(allocation.reservedAmount, overview.asset.decimals, overview.asset.code)}</span><span>{formatMoney(allocation.spentAmount, overview.asset.decimals, overview.asset.code)}</span></button>; })}</div><div className="detail-section"><h2>Capacity distribution</h2><p className="subtitle">{formatMoney(total, overview.asset.decimals, overview.asset.code)} across configured allocations</p><div className="allocation-list" style={{ marginTop: 14 }}>{overview.allocations.map((allocation) => <AllocationCard key={allocation.id} allocation={allocation} code={overview.asset.code} decimals={overview.asset.decimals} />)}</div></div></section><section className="panel panel-pad">{details ? <><div className="panel-heading"><div><div className="eyebrow">Selected allocation</div><h2>{details.allocation.name}</h2><p>{details.allocation.description || "No description provided"}</p></div><StatusPill status={details.allocation.status} /></div><div className="detail-stat-grid"><div className="detail-stat"><span>Total budget</span><strong>{formatMoney(details.allocation.limitAmount, overview.asset.decimals, overview.asset.code)}</strong></div><div className="detail-stat"><span>Available</span><strong style={{ color: "var(--mint)" }}>{formatMoney(allocationAvailable(details.allocation), overview.asset.decimals, overview.asset.code)}</strong></div><div className="detail-stat"><span>Reserved</span><strong>{formatMoney(details.allocation.reservedAmount, overview.asset.decimals, overview.asset.code)}</strong></div><div className="detail-stat"><span>Spent</span><strong>{formatMoney(details.allocation.spentAmount, overview.asset.decimals, overview.asset.code)}</strong></div></div><div className="detail-section"><h3>Policy configuration</h3>{details.policy ? <div className="policy-list" style={{ marginTop: 12 }}><div className="policy-item"><LockKeyhole size={16} /><span>Version {details.policy.version} · max single payment {formatMoney(details.policy.maxSinglePaymentAmount, overview.asset.decimals, overview.asset.code)}</span></div><div className="policy-item"><Check size={16} /><span>{details.policy.requiresApproval ? "Approval required" : "Approval not required"}</span></div><div className="policy-item"><Check size={16} /><span>{details.policy.enforceReserveFloor ? `Reserve floor enforced: ${formatMoney(details.allocation.protectedReserveFloor, overview.asset.decimals, overview.asset.code)}` : "Reserve floor not enforced"}</span></div></div> : <div className="empty-state">No policy configuration is returned for this allocation.</div>}</div><div className="detail-section"><h3>Permitted categories</h3><div className="tag-list">{details.categories.length ? details.categories.map((category) => <span className="tag" key={category.key}>{category.name}</span>) : <span className="responsive-note">No categories configured.</span>}</div></div><div className="detail-section"><h3>Approved recipients ({details.recipients.length})</h3><div className="recipient-list">{details.recipients.length ? details.recipients.map((recipient) => <div className="recipient" key={recipient.id}><div><strong>{recipient.displayName}</strong><small>{recipient.stellarAddress.slice(0, 6)}…{recipient.stellarAddress.slice(-6)}</small></div><StatusPill status={recipient.approved ? "Approved" : "Not approved"} /></div>) : <div className="empty-state">No recipients configured.</div>}</div></div></> : <div className="empty-state">Select an allocation to inspect its policy, categories, and recipients.</div>}</section></div></AppShell>;
+}

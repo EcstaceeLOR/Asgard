@@ -1,10 +1,46 @@
 import type { Pool } from "pg";
+import { ApiError } from "../../api/errors.js";
 import type { Allocation, Asset, Treasury } from "../../domain/types.js";
 
 export interface TreasuryOverview {
   treasury: Treasury;
   asset: Asset;
   allocations: Allocation[];
+}
+
+export interface AllocationDetails {
+  allocation: Allocation;
+  policy: {
+    version: number;
+    maxSinglePaymentAmount: bigint;
+    requiresApproval: boolean;
+    enforceReserveFloor: boolean;
+  } | null;
+  categories: Array<{ key: string; name: string; description: string | null }>;
+  recipients: Array<{ id: string; displayName: string; stellarAddress: string; approved: boolean }>;
+}
+
+export interface ActivityTransaction {
+  id: string;
+  requestKey: string;
+  purpose: string;
+  status: string;
+  amount: bigint;
+  allocationName: string | null;
+  recipientName: string | null;
+  transactionHash: string | null;
+  occurredAt: Date;
+}
+
+export interface ActivityMonth {
+  month: string;
+  settledAmount: bigint;
+  committedAmount: bigint;
+}
+
+export interface TreasuryActivity {
+  transactions: ActivityTransaction[];
+  months: ActivityMonth[];
 }
 
 interface TreasuryRow {
@@ -133,5 +169,126 @@ export class TreasuryRepository {
       ORDER BY created_at ASC
     `);
     return result.rows.map(mapAllocation);
+  }
+
+  async getAllocationDetails(allocationId: string): Promise<AllocationDetails> {
+    const allocationResult = await this.pool.query<AllocationRow>(`
+      SELECT id, treasury_id, allocation_key, name, description, soroban_allocation_id,
+             limit_amount::text, protected_reserve_floor::text,
+             reserved_amount::text, spent_amount::text, status
+      FROM allocations
+      WHERE id = $1
+    `, [allocationId]);
+    const allocationRow = allocationResult.rows[0];
+    if (!allocationRow) throw new ApiError(404, "NOT_FOUND", "Allocation was not found");
+
+    const [policyResult, categoriesResult, recipientsResult] = await Promise.all([
+      this.pool.query<{
+        version: number;
+        max_single_payment_amount: string;
+        requires_approval: boolean;
+        enforce_reserve_floor: boolean;
+      }>(`
+        SELECT version, max_single_payment_amount::text, requires_approval, enforce_reserve_floor
+        FROM policy_configs
+        WHERE allocation_id = $1
+        ORDER BY effective_from DESC, version DESC
+        LIMIT 1
+      `, [allocationId]),
+      this.pool.query<{ key: string; name: string; description: string | null }>(`
+        SELECT c.key, c.name, c.description
+        FROM allocation_categories ac
+        JOIN expense_categories c ON c.id = ac.category_id
+        WHERE ac.allocation_id = $1
+        ORDER BY c.name ASC
+      `, [allocationId]),
+      this.pool.query<{ id: string; display_name: string; stellar_address: string; approved: boolean }>(`
+        SELECT r.id, r.display_name, r.stellar_address, r.approved
+        FROM allocation_recipients ar
+        JOIN recipients r ON r.id = ar.recipient_id
+        WHERE ar.allocation_id = $1
+        ORDER BY r.display_name ASC
+      `, [allocationId]),
+    ]);
+
+    const policy = policyResult.rows[0];
+    return {
+      allocation: mapAllocation(allocationRow),
+      policy: policy ? {
+        version: policy.version,
+        maxSinglePaymentAmount: BigInt(policy.max_single_payment_amount),
+        requiresApproval: policy.requires_approval,
+        enforceReserveFloor: policy.enforce_reserve_floor,
+      } : null,
+      categories: categoriesResult.rows,
+      recipients: recipientsResult.rows.map((row) => ({
+        id: row.id,
+        displayName: row.display_name,
+        stellarAddress: row.stellar_address,
+        approved: row.approved,
+      })),
+    };
+  }
+
+  async getActivity(): Promise<TreasuryActivity> {
+    const [transactionsResult, monthsResult] = await Promise.all([
+      this.pool.query<{
+        id: string;
+        request_key: string;
+        purpose: string;
+        status: string;
+        amount: string;
+        allocation_name: string | null;
+        recipient_name: string | null;
+        transaction_hash: string | null;
+        occurred_at: Date;
+      }>(`
+        SELECT p.id, p.request_key, p.purpose, p.status, p.amount::text,
+               a.name AS allocation_name, r.display_name AS recipient_name,
+               s.stellar_transaction_hash AS transaction_hash,
+               COALESCE(s.confirmed_at, s.submitted_at, p.updated_at, p.created_at) AS occurred_at
+        FROM payment_requests p
+        LEFT JOIN allocations a ON a.id = p.allocation_id
+        JOIN recipients r ON r.id = p.recipient_id
+        LEFT JOIN settlements s ON s.payment_request_id = p.id
+        ORDER BY occurred_at DESC
+        LIMIT 20
+      `),
+      this.pool.query<{ month: string; settled_amount: string; committed_amount: string }>(`
+        WITH months AS (
+          SELECT generate_series(
+            date_trunc('month', now()) - interval '5 months',
+            date_trunc('month', now()),
+            interval '1 month'
+          ) AS month
+        )
+        SELECT to_char(m.month, 'Mon') AS month,
+          COALESCE(SUM(CASE WHEN p.status = 'settled' THEN p.amount ELSE 0 END), 0)::text AS settled_amount,
+          COALESCE(SUM(CASE WHEN p.status IN ('approved', 'reserved', 'settling') THEN p.amount ELSE 0 END), 0)::text AS committed_amount
+        FROM months m
+        LEFT JOIN payment_requests p
+          ON p.created_at >= m.month AND p.created_at < m.month + interval '1 month'
+        GROUP BY m.month
+        ORDER BY m.month ASC
+      `),
+    ]);
+    return {
+      transactions: transactionsResult.rows.map((row) => ({
+        id: row.id,
+        requestKey: row.request_key,
+        purpose: row.purpose,
+        status: row.status,
+        amount: BigInt(row.amount),
+        allocationName: row.allocation_name,
+        recipientName: row.recipient_name,
+        transactionHash: row.transaction_hash,
+        occurredAt: row.occurred_at,
+      })),
+      months: monthsResult.rows.map((row) => ({
+        month: row.month,
+        settledAmount: BigInt(row.settled_amount),
+        committedAmount: BigInt(row.committed_amount),
+      })),
+    };
   }
 }
