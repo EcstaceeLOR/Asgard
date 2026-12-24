@@ -70,7 +70,25 @@ interface TreasuryRow {
   status: "active" | "paused";
 }
 
-const STELLAR_PUBLIC_KEY = /^G[A-Z2-7]{55}$/;
+export interface WalletChallenge {
+  challengeId: string;
+  walletAddress: string;
+  message: string;
+  expiresAt: Date;
+}
+
+export interface AdminPolicy {
+  adminWallet: string | undefined;
+  firstWalletIsAdmin: boolean;
+}
+
+interface SessionRow {
+  id: string;
+  organization_id: string;
+  organization_name: string;
+  display_name: string;
+  role: string;
+}
 
 interface AssetRow {
   id: string;
@@ -137,7 +155,10 @@ function mapAllocation(row: AllocationRow): Allocation {
 }
 
 export class TreasuryRepository {
-  constructor(private readonly pool: Pool) {}
+  constructor(
+    private readonly pool: Pool,
+    private readonly adminPolicy: AdminPolicy = { adminWallet: undefined, firstWalletIsAdmin: false },
+  ) {}
 
   async getOverview(): Promise<TreasuryOverview> {
     const treasuryResult = await this.pool.query<TreasuryRow>(`
@@ -181,116 +202,78 @@ export class TreasuryRepository {
     };
   }
 
+  async createWalletChallenge(challengeId: string, walletAddress: string, message: string, expiresAt: Date): Promise<WalletChallenge> {
+    await this.pool.query(
+      "INSERT INTO wallet_auth_challenges (id, wallet_address, message, expires_at) VALUES ($1, $2, $3, $4)",
+      [challengeId, walletAddress, message, expiresAt],
+    );
+    return { challengeId, walletAddress, message, expiresAt };
+  }
+
+  async consumeWalletChallenge(challengeId: string, walletAddress: string): Promise<string | null> {
+    const result = await this.pool.query<{ message: string }>(`
+      UPDATE wallet_auth_challenges SET consumed_at = now()
+      WHERE id = $1 AND wallet_address = $2 AND consumed_at IS NULL AND expires_at > now()
+      RETURNING message
+    `, [challengeId, walletAddress]);
+    return result.rows[0]?.message ?? null;
+  }
+
   /**
-   * Resolves a connected Stellar public key to an organization actor. The first wallet
-   * to connect claims the seeded admin user (keeping demo data and approvals coherent);
-   * additional wallets are provisioned as admins in the same organization.
+   * Maps a verified wallet to a workspace member. The financial manager's wallet takes
+   * the organization's single admin seat; every other wallet joins as a requester.
    */
   async connectWallet(walletAddress: string, walletName: string | null): Promise<WorkspaceSession> {
-    const normalized = walletAddress.trim().toUpperCase();
-    if (!STELLAR_PUBLIC_KEY.test(normalized)) {
-      throw new ApiError(400, "INVALID_INPUT", "walletAddress must be a Stellar public key");
-    }
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
-      const existing = await client.query<{
-        id: string;
-        organization_id: string;
-        organization_name: string;
-        display_name: string;
-        role: string;
-        wallet_address: string;
-        wallet_name: string | null;
-      }>(`
-        SELECT u.id, u.organization_id, o.name AS organization_name, u.display_name, u.role,
-               u.wallet_address, u.wallet_name
-        FROM users u
-        JOIN organizations o ON o.id = u.organization_id
-        WHERE u.wallet_address = $1
-        LIMIT 1
-      `, [normalized]);
-
-      if (existing.rows[0]) {
-        const row = existing.rows[0];
-        await client.query(
-          "UPDATE users SET wallet_name = COALESCE($2, wallet_name) WHERE id = $1",
-          [row.id, walletName],
-        );
-        await client.query("COMMIT");
-        return {
-          actorId: row.id,
-          organizationId: row.organization_id,
-          organizationName: row.organization_name,
-          displayName: row.display_name,
-          role: row.role,
-          walletAddress: row.wallet_address,
-          walletName: walletName || row.wallet_name,
-        };
-      }
-
-      const organizationResult = await client.query<{ organization_id: string }>(`
-        SELECT t.organization_id
-        FROM treasury_accounts t
+      const treasury = await client.query<{ organization_id: string }>(`
+        SELECT o.id AS organization_id
+        FROM treasury_accounts t JOIN organizations o ON o.id = t.organization_id
         WHERE t.status = 'active'
-        ORDER BY t.created_at ASC
-        LIMIT 1
+        ORDER BY t.created_at ASC LIMIT 1
+        FOR UPDATE OF o
       `);
-      const organizationId = organizationResult.rows[0]?.organization_id;
+      const organizationId = treasury.rows[0]?.organization_id;
       if (!organizationId) throw new ApiError(409, "WORKSPACE_NOT_CONFIGURED", "No active treasury workspace is configured");
 
-      const unclaimedAdmin = await client.query<{
-        id: string;
-        organization_id: string;
-        organization_name: string;
-        display_name: string;
-        role: string;
-      }>(`
-        SELECT u.id, u.organization_id, o.name AS organization_name, u.display_name, u.role
-        FROM users u
-        JOIN organizations o ON o.id = u.organization_id
-        WHERE u.organization_id = $1 AND u.role = 'admin' AND u.wallet_address IS NULL
-        ORDER BY u.created_at ASC
-        LIMIT 1
-      `, [organizationId]);
+      const member = (await client.query<{ id: string; role: string }>(
+        "SELECT id, role FROM users WHERE wallet_address = $1", [walletAddress],
+      )).rows[0];
+      const admin = (await client.query<{ id: string; wallet_address: string | null }>(
+        "SELECT id, wallet_address FROM users WHERE organization_id = $1 AND role = 'admin'", [organizationId],
+      )).rows[0];
+      const isAdmin = this.adminPolicy.adminWallet === walletAddress
+        || (this.adminPolicy.firstWalletIsAdmin && !member && admin?.wallet_address === null);
 
-      let actor: { id: string; organization_id: string; organization_name: string; display_name: string; role: string };
-      if (unclaimedAdmin.rows[0]) {
-        actor = unclaimedAdmin.rows[0];
-        await client.query(
-          "UPDATE users SET wallet_address = $2, wallet_name = $3 WHERE id = $1",
-          [actor.id, normalized, walletName],
-        );
-      } else {
-        const inserted = await client.query<{
-          id: string;
-          organization_id: string;
-          display_name: string;
-          role: string;
-        }>(`
-          INSERT INTO users (organization_id, email, display_name, role, wallet_address, wallet_name)
-          VALUES ($1, $2, 'Admin', 'admin', $3, $4)
-          RETURNING id, organization_id, display_name, role
-        `, [organizationId, `wallet-${normalized.slice(1, 13).toLowerCase()}@asgard.local`, normalized, walletName]);
-        const row = inserted.rows[0];
-        if (!row) throw new ApiError(500, "INTERNAL_ERROR", "Wallet user could not be created");
-        const orgResult = await client.query<{ name: string }>("SELECT name FROM organizations WHERE id = $1", [organizationId]);
-        actor = {
-          id: row.id,
-          organization_id: row.organization_id,
-          organization_name: orgResult.rows[0]?.name || "Treasury workspace",
-          display_name: row.display_name,
-          role: row.role,
-        };
+      let userId = member?.id;
+      if (isAdmin && admin && admin.id !== userId) {
+        await client.query("UPDATE users SET wallet_address = NULL WHERE wallet_address = $1", [walletAddress]);
+        await client.query("UPDATE users SET wallet_address = $2 WHERE id = $1", [admin.id, walletAddress]);
+        userId = admin.id;
+      } else if (!userId) {
+        userId = (await client.query<{ id: string }>(`
+          INSERT INTO users (organization_id, email, display_name, role, wallet_address)
+          VALUES ($1, $2, $3, 'requester', $4)
+          RETURNING id
+        `, [organizationId, `${walletAddress.toLowerCase()}@wallet.asgard`,
+          `Wallet ${walletAddress.slice(0, 4)}…${walletAddress.slice(-4)}`, walletAddress])).rows[0]?.id;
       }
+      const session = (await client.query<SessionRow>(`
+        UPDATE users u SET wallet_name = COALESCE($2, u.wallet_name)
+        FROM organizations o
+        WHERE u.id = $1 AND o.id = u.organization_id
+        RETURNING u.id, u.organization_id, o.name AS organization_name, u.display_name, u.role
+      `, [userId, walletName])).rows[0];
+      if (!session) throw new ApiError(500, "INTERNAL_ERROR", "Wallet user could not be created");
       await client.query("COMMIT");
       return {
-        actorId: actor.id,
-        organizationId: actor.organization_id,
-        organizationName: actor.organization_name,
-        displayName: actor.display_name,
-        role: actor.role,
-        walletAddress: normalized,
+        actorId: session.id,
+        organizationId: session.organization_id,
+        organizationName: session.organization_name,
+        displayName: session.display_name,
+        role: session.role,
+        walletAddress,
         walletName,
       };
     } catch (error) {
@@ -312,8 +295,8 @@ export class TreasuryRepository {
     );
     const actor = actorResult.rows[0];
     if (!actor) throw new ApiError(401, "UNAUTHENTICATED", "A valid x-user-id actor is required");
-    if (actor.role !== "admin" && actor.role !== "approver") {
-      throw new ApiError(403, "FORBIDDEN", "Only admins and approvers can rename the organization");
+    if (actor.role !== "admin") {
+      throw new ApiError(403, "FORBIDDEN", "Only the admin can rename the organization");
     }
     const updated = await this.pool.query<{ id: string; name: string }>(
       "UPDATE organizations SET name = $2 WHERE id = $1 RETURNING id, name",

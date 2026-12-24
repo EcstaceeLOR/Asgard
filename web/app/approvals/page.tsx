@@ -74,7 +74,7 @@ export default function ApprovalsPage() {
         decision,
         reason: reason?.trim() || null,
       });
-      setMessage(decision === "approved" ? "Payment approved. It is ready to send." : "Payment was not approved.");
+      setMessage(decision === "approved" ? "Payment approved. Press Send payment to pay it on Stellar." : "Payment was not approved.");
       setRejecting(false);
       setRejectReason("");
       window.dispatchEvent(new CustomEvent("asgard:data-changed"));
@@ -138,8 +138,8 @@ export default function ApprovalsPage() {
         <section className="panel panel-pad">
           <div className="panel-heading">
             <div>
-              <h2>Waiting for your OK</h2>
-              <p>{items?.length || 0} payment{items?.length === 1 ? "" : "s"} need a decision</p>
+              <h2>Waiting for you</h2>
+              <p>{items?.filter((item) => item.status === "pending_approval").length || 0} to decide · {items?.filter((item) => item.status === "approved").length || 0} ready to send</p>
             </div>
             <span className="panel-glyph"><ShieldCheck size={20} aria-hidden="true" /></span>
           </div>

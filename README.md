@@ -1,251 +1,95 @@
 # Asgard
 
-Asgard is a commitment-aware treasury control layer for Stellar. It helps a business ensure that each payment comes from an eligible budget, follows its financial policies, and cannot consume funds already committed elsewhere.
+**Every payment. The right budget. The right approval.**
 
-The product is being built as a working end-to-end application. The MVP must use Soroban for critical reservation and settlement rules and Stellar Testnet for real payment execution. Screens that only simulate a successful payment do not satisfy the project goal.
+Asgard helps small businesses that pay in stablecoins spend from the right budget. When someone asks to pay a contractor, Asgard works out which budget should cover it, checks the rules, and puts the money on hold on Stellar straight away, so nobody else can promise the same funds. The financial manager then approves, and a Soroban contract makes the payment.
 
-## Product principle
+A company with 9,000 USDC does not always have 9,000 USDC to spend. Some of it is payroll. Some belongs to another client's project. Some is already promised. Asgard keeps those apart.
 
-A treasury can have enough money overall while lacking enough money for a specific expense. Asgard keeps these states separate:
+- **Live app:** https://asgard-flax.vercel.app (Stellar Testnet)
+- **Treasury contract:** [`CAUQQZVVBKH5S3T7TMMDUZLAGZGMCTX7MKNBOAWONDR6M42MHQJ5ZBNR`](https://stellar.expert/explorer/testnet/contract/CAUQQZVVBKH5S3T7TMMDUZLAGZGMCTX7MKNBOAWONDR6M42MHQJ5ZBNR)
 
-```text
-total treasury balance
-allocated funds
-reserved funds
-spent funds
-available funds
-```
+## Who it is for
 
-For every allocation, the core invariant is:
+Agencies, studios and other small teams that run several projects at once and pay contractors or suppliers in stablecoins. Today many track budgets in a spreadsheet and pay from one shared wallet, and the wallet knows nothing about the spreadsheet.
 
-```text
-reserved_amount + spent_amount <= allocation_limit
-```
+## How it works
 
-## MVP outcome
+1. **Request.** Say who to pay, how much and what for. Pick a budget, or let Asgard choose.
+2. **Choose a budget.** Asgard tests every budget and explains the result. If the request names a budget, only that one is used. When it cannot pay, the request is refused rather than quietly charged to another project.
+3. **Hold.** The money is held in the database and on Soroban before anyone approves. Two requests can never share the same funds.
+4. **Approve.** Each organization has one admin, its financial manager, who signs in with their Stellar wallet.
+5. **Pay.** The contract checks its own copy of the rules and sends the funds.
+6. **Record.** Balances update from the hold itself, and the payment links to its Stellar transactions.
 
-An authorized requester submits a payment, Asgard identifies an eligible allocation, evaluates deterministic policies, reserves funds on Soroban, routes the request to a human approver when required, executes an authorized Stellar Testnet payment, reconciles the result, and displays an auditable settlement record.
+Budget selection is ordinary, repeatable code ([`src/domain/allocation.ts`](src/domain/allocation.ts)). The same request and balances always give the same answer.
 
-The initial business treasury has three allocations:
+## How to run
 
-- **Project Alpha** for approved development and project expenses
-- **Project Beta** for a separate project budget
-- **Payroll Reserve** for salaries and benefits, protected from ordinary vendor payments
-
-The MVP supports approved recipients, expense categories, per-payment limits, reserve floors, requester and approver roles, reservation expiry, cancellation and failure release, replay protection, and transaction hashes.
-
-## Core workflow
-
-```text
-Payment request
-      ↓
-Allocation and policy evaluation
-      ↓
-Soroban reservation
-      ↓
-Human approval
-      ↓
-Authorized Stellar payment
-      ↓
-Settlement reconciliation
-      ↓
-Audit record and updated balances
-```
-
-AI can convert natural language into a structured proposal, suggest an allocation, identify missing information, explain a policy result, and summarize activity. AI cannot approve payments, alter policies, access private keys, move funds, or bypass Soroban. The structured payment form remains fully usable with AI disabled.
-
-## Product surfaces
-
-The attached multi-page Asgard UI design is the visual reference. It defines the information hierarchy and visual language, while the application remains the source of truth for all data and state.
-
-- **Overview** — treasury KPIs, available and reserved funds, allocation health, recent transactions, and policy explanations
-- **Allocations** — budgets, utilization, recipients, categories, protected reserves, limits, and policy status
-- **Approvals** — payment details, policy checklist, budget impact, approval decision, and settlement timeline
-- **Reservations & Audit** — pending commitments, conflicts, release actions, event evidence, exports, and Stellar transaction links
-
-The design direction uses deep navy and violet surfaces, neon purple active navigation, mint success states, amber warnings, rounded panels, and dense but readable financial tables.
-
-## Architecture
-
-| Layer | Responsibility |
-| --- | --- |
-| Next.js, TypeScript, Tailwind CSS | Product UI and treasury workflows |
-| Node.js, TypeScript | API boundary, authorization, policy orchestration, and reconciliation |
-| PostgreSQL | Business metadata, payment requests, invoices, user roles, explanations, and indexed events |
-| Rust, Soroban | Treasury control, allocations, reservations, policy-critical checks, settlement, expiry, and emitted events |
-| Stellar Testnet | Real asset transfers and verifiable transaction records |
-
-PostgreSQL may index and explain what happened. It must not replace Soroban as the authority for critical reservation and settlement state.
-
-## First build backlog
-
-The implementation plan and acceptance criteria live in [Issue #1 — Build Asgard MVP end to end](https://github.com/EcstaceeLOR/Asgard/issues/1).
-
-The work is decomposed into these implementation issues:
-
-- [Issue #2 — Foundation domain model and API](https://github.com/EcstaceeLOR/Asgard/issues/2)
-- [Issue #3 — Soroban treasury control contract](https://github.com/EcstaceeLOR/Asgard/issues/3)
-- [Issue #4 — Deterministic policy engine and roles](https://github.com/EcstaceeLOR/Asgard/issues/4)
-- [Issue #5 — Stellar Testnet settlement and reconciliation](https://github.com/EcstaceeLOR/Asgard/issues/5)
-- [Issue #6 — Frontend foundation and core views](https://github.com/EcstaceeLOR/Asgard/issues/6)
-- [Issue #7 — Approvals, reservations, and audit workflows](https://github.com/EcstaceeLOR/Asgard/issues/7)
-- [Issue #8 — Integration tests and reproducible demo runbook](https://github.com/EcstaceeLOR/Asgard/issues/8)
-
-The first vertical slice is complete only when it can demonstrate all of the following:
-
-1. A valid Alpha payment is approved, reserved, executed, and reconciled.
-2. An unauthorized Beta expense cannot use Alpha funds.
-3. Payroll Reserve rejects an ordinary vendor payment.
-4. Conflicting pending requests cannot reserve more than an allocation contains.
-5. Cancellation or expiry releases a reservation.
-6. A completed payment displays its allocation, policy result, approval, Stellar transaction hash, and updated balances.
-
-## Local development
-
-Issue #2 provides the working foundation for the application and database. Run the following commands from the repository root:
+You need Node.js 22 or newer and Docker.
 
 ```bash
 cp .env.example .env
-npm install
+npm ci && npm --prefix web ci
 docker compose up -d postgres
-npm run db:migrate
-npm run db:seed
-npm run dev
+npm run db:migrate && npm run db:seed
 ```
 
-The foundation API exposes:
-
-- `GET /healthz` for service health
-- `GET /api/v1/treasury` for the active treasury, configured asset, and allocation snapshots
-- `GET /api/v1/allocations` for allocation snapshots
-
-Issue #4 adds deterministic payment policy and role-protected mutation endpoints:
-
-- `POST /api/v1/payment-requests` creates an idempotent request and stores a versioned policy evaluation
-- `GET /api/v1/payment-requests/:id` returns the request, policy evidence, and latest approval
-- `POST /api/v1/payment-requests/:id/approval` records an idempotent approval or rejection
-
-Mutation requests require the authenticated user UUID in `x-user-id`. Requesters can create payment requests; approvers can approve or reject them; admins can perform both. Every mutation requires an idempotency key. Policy results are deterministic `pass`, `fail`, or `missing` outcomes with ordered checks, exact observed values, and the policy version used. A failed policy is persisted as `rejected`; missing policy information remains `pending_policy`; a passing policy enters `pending_approval` when approval is required.
-
-Issue #5 adds live Stellar settlement and reconciliation:
-
-- `POST /api/v1/payment-requests/:id/settlement` reserves, approves, and settles an approved request through Soroban
-- `GET /api/v1/payment-requests/:id/settlement` returns durable submission, ledger, explorer, and failure evidence
-- The reconciliation worker indexes Soroban events by contract and ledger cursor and repairs settlement state from on-chain evidence
-
-Set `STELLAR_SIGNER_SECRET` only in the runtime secret store for live execution. The signer must be funded and configured as the Soroban approver and settlement operator. Each allocation needs its `soroban_allocation_id`, and the deployed contract ID must be registered on the treasury row before settlement can run. Network failures are classified and persisted; a submitted transaction is never blindly resubmitted, and a failed reservation is released through Soroban before the request is marked failed.
-
-Issue #6 adds the working web client under `web/`. Start the API on port 3001 and the frontend on port 3000:
+Then start the API and the website in two terminals:
 
 ```bash
 PORT=3001 npm run dev
-ASGARD_API_ORIGIN=http://127.0.0.1:3001 npm run web:dev
+npm run web:dev
 ```
 
-Copy `web/.env.example` to `web/.env.local` to set the API origin and the authenticated user UUID used by workflow mutations. The seeded admin UUID is provided only for local development; production authentication must supply the real user identity.
+On Windows PowerShell, start the API with `$env:PORT=3001; npm run dev`.
 
-The Overview and Allocations views fetch live `/api/v1/treasury`, `/api/v1/activity`, and allocation-detail endpoints. Issue #7 adds working Payments, Approvals, Reservations, and Activity/Audit surfaces backed by the request, reservation, approval, and audit APIs. They derive balances from persisted allocation state, show honest loading/error/empty states, and never insert illustrative completed transactions.
+Open http://localhost:3000 and connect [Varial](https://www.varialwallet.com) (formerly Freighter). When running locally, the first wallet to connect becomes the financial manager. Later wallets join as requesters.
 
-## Reproducible verification runbook
+Without `STELLAR_SIGNER_SECRET` everything works except the on-chain steps: holds stay in the database, and sending a payment stops with a clear error instead of pretending to succeed. To send real testnet payments, deploy your own contract with [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md), because only the contract's own signer can operate it.
 
-Issue #8 provides the repeatable verification path for a clean checkout. The local integration suite uses the real PostgreSQL schema, API server, policy service, settlement service, and workflow routes. It intentionally runs without a Stellar signer by default, so an unconfigured settlement is asserted as `failed` with `STELLAR_NOT_CONFIGURED` and an audit event; the UI never renders that state as a completed Stellar payment.
+### Settings
+
+| Variable | Purpose |
+| --- | --- |
+| `DATABASE_URL` | PostgreSQL connection |
+| `SOROBAN_CONTRACT_ID` | Treasury contract |
+| `STELLAR_SIGNER_SECRET` | Operates the contract. Keep it on the server only |
+| `ASGARD_ADMIN_WALLET` | Public key of the financial manager. Set this in production |
+| `ASGARD_API_ORIGIN` | Used by the website to reach the API. Defaults to `http://127.0.0.1:3001` |
+
+`.env.example` lists the rest.
+
+### Tests
 
 ```bash
-cp .env.example .env
-npm ci
-docker compose up -d postgres
-npm run db:migrate
-npm run db:seed
-npm run check
-ASGARD_INTEGRATION=1 npm run integration:test
+npm test                                      # rules, budget selection, sessions
+ASGARD_INTEGRATION=1 npm run integration:test # full API against PostgreSQL
+npm run contract:test                         # Soroban contract
 ```
 
-`npm run check` runs the TypeScript typecheck, unit tests, server build, and production web build. The integration suite starts an ephemeral API listener and verifies:
+The integration tests send four requests at once against one budget and check that exactly one succeeds. `ASGARD_LIVE_STELLAR=1` adds a test that makes a real testnet payment. Run that one by itself with `--test-name-pattern="live Stellar"`.
 
-- an eligible Alpha request stores a passing policy checklist, appears in the approval queue, rejects requester self-approval, and transitions through admin approval;
-- idempotent request, approval, and settlement retries return the original result while conflicting settlement keys fail clearly;
-- settlement without a signer remains failed with an actionable message and audit evidence;
-- unauthorized budget/category use, Payroll Reserve misuse, protected reserve floors, and insufficient available capacity are rejected with the exact failing policy check;
-- reservation release refuses to claim success when a Soroban signer is unavailable.
+## Architecture
 
-The Soroban contract tests cover the on-chain half of the six MVP scenarios, including real reservation capacity conflicts, duplicate request IDs, protected reserve floors, unauthorized recipients/categories, cancellation, expiry, failed-settlement release, and successful settlement. Run them when the Rust toolchain is installed:
+| Part | Job |
+| --- | --- |
+| `web/` (Next.js) | Requests, approvals, holds, history and reports |
+| `src/` (Node.js, TypeScript) | Budget selection, rules, wallet login, settlement |
+| PostgreSQL | Business records. Balances are kept in step with holds by a trigger |
+| `contracts/treasury` (Rust, Soroban) | Holds the funds and enforces limits, recipients, categories and expiry |
 
-```bash
-npm run contract:test
-npm run contract:build
-```
+The contract enforces the money rules independently. If the API made a mistake, the contract would still refuse a payment that breaks a budget's limits.
 
-### Stellar Testnet smoke flow
+## What is not finished
 
-The live smoke flow is opt-in because it submits a real Testnet transaction and requires funded credentials. Before running it, deploy the contract, register its contract ID on the seeded treasury, configure the signer as the contract approver and settlement operator, and fund the signer and treasury asset balance. Then run:
+- **Approval is checked by the API, not signed on-chain.** The manager proves who they are by signing in with their wallet. One server key then submits the hold, approval and payment to Soroban.
+- **The USDC is a test token** we issued on Testnet. It is not Circle's USDC.
+- **Payees and budgets are demo data.** There is no screen for creating them yet.
+- **There is no AI yet.** Requests use a form.
+- **One organization per deployment.** Balances and history can be viewed without signing in.
+- The contract has not been audited. Do not use it with real money.
 
-```bash
-ASGARD_INTEGRATION=1 ASGARD_LIVE_STELLAR=1 npm run integration:test
-```
+## License
 
-The smoke flow creates a real request, approves it, reserves and settles it through Soroban, asserts the returned Testnet transaction hash and explorer URL, and runs the reconciliation worker against the configured contract. It does not substitute a mock hash or mark a failed submission as settled.
-
-### Troubleshooting
-
-- `ECONNREFUSED 127.0.0.1:5432`: run `docker compose up -d postgres`, wait for `docker compose ps` to show `healthy`, then rerun `npm run db:migrate` and `npm run db:seed`.
-- `Database is not seeded`: rerun `npm run db:seed` against the same `DATABASE_URL` used by the API.
-- `STELLAR_NOT_CONFIGURED`: expected for the default local run. Configure `STELLAR_SIGNER_SECRET` only in a runtime secret store when you intend to submit Testnet transactions.
-- `SOROBAN_MAPPING_MISSING`: register the deployed Soroban contract on the treasury and ensure every allocation has its `soroban_allocation_id`.
-- `confirmed settlement must include a Stellar transaction hash`: inspect the Soroban RPC response and signer/network configuration; never edit the database to manufacture evidence.
-- Rust contract commands unavailable: install the pinned Rust/Soroban toolchain, then rerun `npm run contract:test`; the TypeScript/API checks remain independently runnable.
-
-## Deployment
-
-Issue #15 keeps deployment explicit and evidence-backed. Contract deployment is never run with a placeholder signer or asset. After building the pinned WASM, provide a funded Stellar Testnet signer and the real Soroban asset contract address through the runtime environment:
-
-```bash
-export STELLAR_SIGNER_SECRET='S...'
-export SOROBAN_ASSET_CONTRACT_ID='C...'
-npm run contract:deploy
-```
-
-`npm run contract:deploy` uploads and deploys `asgard_treasury.wasm`, initializes the contract, enables the signer as approver and settlement operator, mirrors active allocations/policies/categories/approved recipients from PostgreSQL, registers the contract and asset contract ID in PostgreSQL, and prints the deployment transaction evidence. It refuses public-network deployment unless `ALLOW_PUBLIC_DEPLOYMENT=1` is explicitly set.
-
-The frontend is a separate Vercel project rooted at `web/`:
-
-```bash
-cd web
-vercel link
-vercel env add ASGARD_API_ORIGIN production
-vercel --prod
-```
-
-`ASGARD_API_ORIGIN` must be the HTTPS URL of the deployed Asgard API; do not deploy production with the localhost default. `NEXT_PUBLIC_ASGARD_USER_ID` is only a local workflow fallback and must not be set to the seeded admin identity in production. Real authentication must be connected before exposing mutation routes publicly. The Vercel project configuration lives in `web/vercel.json`.
-
-The backend production command is `npm run start:production`. It applies migrations, runs the safe idempotent seed, starts the API, and starts the reconciliation worker. A production container can be built with `docker build -t asgard-api .`. The complete contract, database, backend, frontend, backup, smoke-test, and rollback runbook is in [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
-
-Every response uses a stable JSON envelope with a request ID. Monetary values are stored in lossless base units and returned as strings or `bigint` values inside the application boundary. The API and UI expose Soroban evidence without moving financial authority out of the contract.
-
-Issue #3 adds the Soroban treasury contract under `contracts/treasury`. Its local checks can be run with:
-
-```bash
-cargo test -p asgard-treasury
-cargo build -p asgard-treasury --target wasm32v1-none --release
-```
-
-The wasm artifact is written to `target/wasm32v1-none/release/asgard_treasury.wasm`. The repository pins the Soroban SDK and build-system version in the workspace configuration so contract builds fail clearly when the toolchain is incompatible.
-
-Run the foundation checks with:
-
-```bash
-npm run typecheck
-npm test
-npm run build
-```
-
-Do not treat illustrative data from the design PDF as production state. Seed data exists to make local development deterministic, and every settlement shown as complete must be backed by a real Testnet transaction.
-
-The seeded recipients use deterministic valid Stellar public keys. The seeded treasury receives its real Soroban contract ID during the deployment runbook. Set `SOROBAN_CONTRACT_ID` in the API runtime after `npm run contract:deploy` completes.
-
-## Non-goals for the MVP
-
-Cross-chain payments, bank integrations, voice commands, advanced forecasting, full accounting integrations, autonomous approvals, complex supplier identity verification, enterprise procurement systems, and mainnet financial operations are outside the first release.
-
-## Status
-
-Issues #2–#8 provide the typed domain model, PostgreSQL schema and migrations, deterministic seed data, environment validation, API conventions, policy and approval enforcement, the Soroban treasury control contract, live settlement adapters, reconciliation evidence, working responsive treasury/payment/approval/reservation/audit workflows, and a reproducible verification runbook. Issue #15 adds contract deployment automation, production startup and readiness checks, a container image, CI verification, Vercel configuration, database backup/restore commands, and the deployment runbook.
+[Apache 2.0](LICENSE)

@@ -174,8 +174,8 @@ export class WorkflowService {
         JOIN recipients r ON r.id = p.recipient_id
         JOIN assets ast ON ast.id = p.asset_id
         JOIN users requester ON requester.id = p.requested_by
-        WHERE t.organization_id = $1 AND p.status = 'pending_approval'
-        ORDER BY p.created_at ASC
+        WHERE t.organization_id = $1 AND p.status IN ('pending_approval', 'approved')
+        ORDER BY p.status = 'approved', p.created_at ASC
       `, [actor.organization_id]);
       return result.rows.map(toApproval);
     } finally {

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 248 300" fill="none">
+ <defs>
+  <radialGradient id="glow" cx="0" cy="0" r="1" gradientTransform="translate(118 203) rotate(90) scale(106 150)" gradientUnits="userSpaceOnUse"><stop stop-color="#A648FF" stop-opacity=".73"/><stop offset=".57" stop-color="#6023DF" stop-opacity=".28"/><stop offset="1" stop-color="#321167" stop-opacity="0"/></radialGradient>
+  <linearGradient id="back" x1="124" y1="102" x2="124" y2="294" gradientUnits="userSpaceOnUse"><stop stop-color="#A061FF"/><stop offset=".43" stop-color="#7132E8"/><stop offset="1" stop-color="#230C58"/></linearGradient>
+  <linearGradient id="front" x1="122" y1="177" x2="122" y2="300" gradientUnits="userSpaceOnUse"><stop stop-color="#5221BD"/><stop offset="1" stop-color="#120829"/></linearGradient>
+  <linearGradient id="snow" x1="95" y1="128" x2="153" y2="215" gradientUnits="userSpaceOnUse"><stop stop-color="#F3DAFF"/><stop offset=".55" stop-color="#BB86FA"/><stop offset="1" stop-color="#9C57EE" stop-opacity=".25"/></linearGradient>
+  <filter id="blur"><feGaussianBlur stdDeviation="14"/></filter>
+ </defs>
+ <path fill="url(#glow)" d="M0 0h248v300H0z"/>
+ <ellipse cx="130" cy="197" rx="106" ry="18" fill="#B25EFF" opacity=".38" filter="url(#blur)"/>
+ <path d="m-8 248 42-39 22 11 55-94 35 57 25-28 28 34 20-12 37 51v72H-8v-52Z" fill="url(#back)"/>
+ <path d="m59 218 52-92 17 29-17-7-17 36-10 9-25 25Zm57-83 29 49 15 8-21-5-18-21-11 5 6-36Zm56 23 26 32 16 2-17 5-18-18-22 14 15-35Z" fill="url(#snow)" opacity=".86"/>
+ <path d="m-8 248 44-35 27 15 44-31 35 21 45-41 33 27 36-8v104H-8v-52Z" fill="#311074" opacity=".82"/>
+ <path d="m-8 262 39-18 40 19 42-29 36 15 34-28 37 25 36-9v63H-8v-38Z" fill="url(#front)"/>
+ <path d="M-5 235c36 12 52 15 79-4 23-16 40-14 60-3 24 13 41 11 64-10 20-18 42-13 57-4" stroke="#C78AFF" stroke-opacity=".68" stroke-width="1.5"/>
+ <path d="M-4 259c29-14 48-11 71 5 28 19 49 10 69-8 21-19 42-12 59 0 19 13 39 10 60-3" stroke="#A765F6" stroke-opacity=".75" stroke-width="1.5"/>
+ <path d="m-5 282 34-16 34 12 46-15 31 17 35-19 42 13 38-12" stroke="#8F55E5" stroke-opacity=".54" stroke-width="1"/>
+</svg>

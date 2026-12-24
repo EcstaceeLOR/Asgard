@@ -24,6 +24,7 @@ jobs:
           --health-retries 20
     env:
       NODE_ENV: test
+      ASGARD_INTEGRATION: "1"
       DATABASE_URL: postgres://asgard:asgard@localhost:5432/asgard
       STELLAR_NETWORK: testnet
       STELLAR_HORIZON_URL: https://horizon-testnet.stellar.org
@@ -36,7 +37,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
       - uses: dtolnay/rust-toolchain@stable
         with:

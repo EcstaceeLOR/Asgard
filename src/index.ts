@@ -30,7 +30,13 @@ const sorobanAdapter = createSorobanAdapter(
 const settlementService = new SettlementService(pool, sorobanAdapter);
 const workflowService = new WorkflowService(pool, sorobanAdapter);
 const server = createApiServer({
-  treasuryRepository: new TreasuryRepository(pool),
+  treasuryRepository: new TreasuryRepository(pool, {
+    adminWallet: config.adminWallet,
+    // Locally, the first wallet to connect becomes the admin so the demo works out of the box.
+    firstWalletIsAdmin: config.adminWallet === undefined && config.nodeEnv !== "production",
+  }),
+  auth: { sessionSecret: config.sessionSecret, trustUserHeader: config.nodeEnv !== "production" },
+  ...(config.webOrigin ? { webOrigin: config.webOrigin } : {}),
   paymentRequestService: new PaymentRequestService(pool, sorobanAdapter),
   settlementService,
   workflowService,

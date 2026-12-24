@@ -57,7 +57,7 @@ async function seed(): Promise<void> {
       "NovaWorks Treasury",
       deterministicStellarPublicKey(1),
       config.stellarNetwork,
-      null,
+      config.sorobanContractId,
     ]);
 
     await client.query(`
@@ -118,7 +118,7 @@ async function seed(): Promise<void> {
       ) VALUES
         ($1, $4, 'alpha', 'Project Alpha', 'Arcadia Corp development budget', $5, 0, 0, 0, 'active', 1),
         ($2, $4, 'beta', 'Project Beta', 'Lumos Labs project budget', $6, 0, 0, 0, 'active', 2),
-        ($3, $4, 'payroll', 'Payroll Reserve', 'Monthly salaries and benefits', $7, $7, 0, 0, 'active', 3)
+        ($3, $4, 'payroll', 'Payroll Reserve', 'Monthly salaries and benefits', $7, 0, 0, 0, 'active', 3)
       ON CONFLICT (treasury_id, allocation_key) DO UPDATE SET
         name = EXCLUDED.name,
         description = EXCLUDED.description,
@@ -155,15 +155,13 @@ async function seed(): Promise<void> {
         ($1, 1, $4, true, true),
         ($2, 1, $5, true, true),
         ($3, 1, $6, true, true)
-        ON CONFLICT (allocation_id, version) DO UPDATE SET
-          max_single_payment_amount = EXCLUDED.max_single_payment_amount,
-          requires_approval = EXCLUDED.requires_approval,
-          enforce_reserve_floor = EXCLUDED.enforce_reserve_floor
-    `, [ids.alpha, ids.beta, ids.payroll, amount(5_000n), amount(5_000n), amount(0n)]);
+      ON CONFLICT (allocation_id, version) DO NOTHING
+    `, [ids.alpha, ids.beta, ids.payroll, amount(5_000n), amount(5_000n), amount(12_000n)]);
 
     await client.query(`
       INSERT INTO audit_events (organization_id, entity_type, entity_id, event_type, source, payload)
-      VALUES ($1, 'treasury', $2, 'seeded', 'system', $3::jsonb)
+      SELECT $1::uuid, 'treasury', $2::uuid, 'seeded', 'system', $3::jsonb
+      WHERE NOT EXISTS (SELECT 1 FROM audit_events WHERE entity_id = $2::uuid AND event_type = 'seeded')
     `, [ids.organization, ids.treasury, JSON.stringify({ version: "foundation-v1", deterministic: true })]);
 
     await client.query("COMMIT");

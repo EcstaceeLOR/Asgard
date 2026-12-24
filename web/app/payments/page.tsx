@@ -21,6 +21,7 @@ interface PaymentResult {
     outcome: string;
     policyVersion: number | null;
     checks: Array<{ key: string; passed: boolean; message: string }>;
+    selection?: { reason: string; considered: Array<{ allocationId: string; name: string; eligible: boolean; reasons: string[] }> };
   } | null;
 }
 
@@ -29,7 +30,7 @@ const newKey = () => `ui-${Date.now()}-${Math.random().toString(36).slice(2, 8)}
 export default function PaymentsPage() {
   const { actorId, wallet } = useWorkspace();
   const [overview, setOverview] = useState<TreasuryOverview | null>(null);
-  const [details, setDetails] = useState<AllocationDetails | null>(null);
+  const [allDetails, setAllDetails] = useState<AllocationDetails[]>([]);
   const [detailsLoading, setDetailsLoading] = useState(false);
   const [allocationId, setAllocationId] = useState("");
   const [recipientId, setRecipientId] = useState("");
@@ -49,8 +50,6 @@ export default function PaymentsPage() {
     apiGet<TreasuryOverview>("/api/v1/treasury", controller.signal)
       .then((data) => {
         setOverview(data);
-        const first = data.allocations[0];
-        if (first) setAllocationId((current) => current || first.id);
       })
       .catch((reason: unknown) => {
         if ((reason as { name?: string }).name !== "AbortError") {
@@ -60,17 +59,25 @@ export default function PaymentsPage() {
     return () => controller.abort();
   }, [retry]);
 
+  // With no budget chosen, offer every person and spending type across all budgets.
+  const details = allocationId ? allDetails.find((item) => item.allocation.id === allocationId) ?? null : null;
+  const options = details ? [details] : allDetails;
+  const recipients = [...new Map(options.flatMap((item) => item.recipients).map((item) => [item.id, item])).values()];
+  const categories = [...new Map(options.flatMap((item) => item.categories).map((item) => [item.key, item])).values()];
+
   useEffect(() => {
-    if (!allocationId) return;
+    if (recipients.length && !recipients.some((item) => item.id === recipientId)) {
+      setRecipientId(recipients.find((item) => item.approved)?.id || recipients[0].id);
+    }
+    if (categories.length && !categories.some((item) => item.key === categoryKey)) setCategoryKey(categories[0].key);
+  }, [recipients, categories, recipientId, categoryKey]);
+
+  useEffect(() => {
+    if (!overview) return;
     const controller = new AbortController();
     setDetailsLoading(true);
-    setDetails(null);
-    apiGet<AllocationDetails>(`/api/v1/allocations/${allocationId}`, controller.signal)
-      .then((data) => {
-        setDetails(data);
-        setCategoryKey(data.categories[0]?.key || "");
-        setRecipientId(data.recipients.find((item) => item.approved)?.id || data.recipients[0]?.id || "");
-      })
+    Promise.all(overview.allocations.map((item) => apiGet<AllocationDetails>(`/api/v1/allocations/${item.id}`, controller.signal)))
+      .then(setAllDetails)
       .catch((reason: unknown) => {
         if ((reason as { name?: string }).name !== "AbortError") {
           setError(reason instanceof Error ? reason.message : "Could not load the spending rules");
@@ -78,7 +85,7 @@ export default function PaymentsPage() {
       })
       .finally(() => setDetailsLoading(false));
     return () => controller.abort();
-  }, [allocationId]);
+  }, [overview]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -154,7 +161,8 @@ export default function PaymentsPage() {
           <div className="form-grid">
             <label className="field">
               <span>Budget</span>
-              <select className="input" value={allocationId} onChange={(event) => setAllocationId(event.target.value)} required>
+              <select className="input" value={allocationId} onChange={(event) => setAllocationId(event.target.value)}>
+                <option value="">Let Asgard choose</option>
                 {overview.allocations.map((allocation) => (
                   <option key={allocation.id} value={allocation.id}>{allocation.name}</option>
                 ))}
@@ -164,7 +172,7 @@ export default function PaymentsPage() {
               <span>Who to pay</span>
               <select className="input" value={recipientId} onChange={(event) => setRecipientId(event.target.value)} required disabled={detailsLoading}>
                 {detailsLoading && <option value="">Loading people…</option>}
-                {details?.recipients.map((recipient) => (
+                {recipients.map((recipient) => (
                   <option key={recipient.id} value={recipient.id}>
                     {recipient.displayName}{recipient.approved ? " · OK to pay" : " · not on the list"}
                   </option>
@@ -182,7 +190,7 @@ export default function PaymentsPage() {
               <span>Type of spending</span>
               <select className="input" value={categoryKey} onChange={(event) => setCategoryKey(event.target.value)} required disabled={detailsLoading}>
                 {detailsLoading && <option value="">Loading types…</option>}
-                {details?.categories.map((category) => (
+                {categories.map((category) => (
                   <option key={category.key} value={category.key}>{category.name}</option>
                 ))}
               </select>
@@ -200,7 +208,7 @@ export default function PaymentsPage() {
           {!hasActor && (
             <div className="inline-note">
               <CircleAlert size={15} aria-hidden="true" />
-              <span>Connect your wallet or choose who you are in <Link href="/settings">Settings</Link> before sending.</span>
+              <span>Connect your wallet to sign in before sending a request.</span>
             </div>
           )}
           <div className="form-actions">
@@ -215,7 +223,7 @@ export default function PaymentsPage() {
           <div className="panel-heading">
             <div>
               <h2>Spending rules</h2>
-              <p>{details ? `${details.allocation.name} · these rules apply` : detailsLoading ? "Loading rules…" : "Choose a budget"}</p>
+              <p>{details ? `${details.allocation.name} · these rules apply` : detailsLoading ? "Loading rules…" : "Asgard will pick the budget"}</p>
             </div>
             <span className="panel-glyph panel-glyph-mint"><ShieldCheck size={20} aria-hidden="true" /></span>
           </div>
@@ -226,7 +234,7 @@ export default function PaymentsPage() {
               <div className="policy-item"><CheckCircle2 size={16} aria-hidden="true" /><span>{details.policy.enforceReserveFloor ? "A backup amount is kept safe in this budget" : "No backup amount is set"}</span></div>
             </div>
           ) : (
-            <div className="empty-state compact">{detailsLoading ? "Loading rules…" : "No spending rules are set for this budget."}</div>
+            <div className="empty-state compact">{detailsLoading ? "Loading rules…" : details ? "No spending rules are set for this budget." : "Asgard checks every budget and picks one that fits. If you name a budget in “What is it for?”, only that budget is used."}</div>
           )}
           {details && (
             <div className="detail-section">
@@ -241,15 +249,26 @@ export default function PaymentsPage() {
           {result && (
             <div className="result-card" role="status">
               <div className="result-head">
-                <span className="result-icon"><CheckCircle2 size={18} aria-hidden="true" /></span>
+                <span className="result-icon">{result.evaluation?.outcome === "pass" ? <CheckCircle2 size={18} aria-hidden="true" /> : <XCircle size={18} color="#ff9eaf" aria-hidden="true" />}</span>
                 <div>
-                  <h3>Request sent</h3>
+                  <h3>{result.evaluation?.outcome === "pass" ? "Request sent. The money is now on hold." : "Request refused"}</h3>
                   <p>Reference: {result.paymentRequest.requestKey}</p>
                 </div>
                 <StatusPill status={result.paymentRequest.status} />
               </div>
               <div className="result-amount">{formatMoney(result.paymentRequest.amount, overview.asset.decimals, overview.asset.code)}</div>
               <p className="result-purpose">{result.paymentRequest.purpose}</p>
+              {result.evaluation?.selection && (
+                <div className="result-checks">
+                  <p><strong>{result.evaluation.selection.reason}</strong></p>
+                  {result.evaluation.selection.considered.map((item) => (
+                    <div className="policy-item" key={item.allocationId}>
+                      {item.eligible ? <CheckCircle2 size={15} color="#5fe7ba" aria-hidden="true" /> : <XCircle size={15} color="#ff9eaf" aria-hidden="true" />}
+                      <span>{item.name}{item.eligible ? " can pay" : `: ${item.reasons.join(". ")}`}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
               {result.evaluation?.checks?.length ? (
                 <div className="result-checks">
                   {result.evaluation.checks.map((check) => (

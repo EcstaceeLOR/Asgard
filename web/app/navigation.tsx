@@ -118,7 +118,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const refreshPending = useCallback(async () => {
     try {
       const approvals = await apiGet<ApprovalQueueItem[]>("/api/v1/approvals");
-      setPendingCount(Array.isArray(approvals) ? approvals.length : 0);
+      setPendingCount(Array.isArray(approvals) ? approvals.filter((item) => item.status === "pending_approval").length : 0);
     } catch {
       setPendingCount(0);
     }

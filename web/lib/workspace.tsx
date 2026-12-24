@@ -27,15 +27,18 @@ import {
 } from "react";
 import {
   apiPatch,
-  currentActorId,
+  apiPost,
   getErrorMessage,
-  setStoredActorId,
+  readSession,
   shortAddress,
+  storeSession,
+  type StoredSession,
 } from "./api";
 import {
   WalletNotInstalledError,
   connectWalletById,
   disconnectWalletSession,
+  signWalletMessage,
   walletOptions,
 } from "./wallet-kit";
 
@@ -52,12 +55,10 @@ interface WorkspaceProfile {
   operatorRole: string;
 }
 
-interface WorkspaceSession {
-  actorId?: string;
-  organizationId?: string;
-  organizationName?: string;
-  displayName?: string;
-  role?: string;
+interface WorkspaceSession extends StoredSession {
+  organizationId: string;
+  organizationName: string;
+  displayName: string;
 }
 
 interface WorkspaceContextValue {
@@ -74,7 +75,8 @@ interface WorkspaceContextValue {
   profile: WorkspaceProfile;
   saveWorkspace: (input: WorkspaceProfile) => Promise<{ synced: boolean }>;
   actorId: string;
-  saveActorId: (value: string) => void;
+  /** "admin" is the organization's financial manager. */
+  role: string;
   orgModalOpen: boolean;
   openOrgModal: () => void;
   closeOrgModal: () => void;
@@ -82,7 +84,6 @@ interface WorkspaceContextValue {
 
 const WALLET_KEY = "asgard.wallet.v1";
 const PROFILE_KEY = "asgard.workspace.v1";
-const ACTOR_SOURCE_KEY = "asgard.actorSource";
 const STELLAR_ADDRESS = /^G[A-Z2-7]{55}$/;
 
 const emptyProfile: WorkspaceProfile = {
@@ -131,32 +132,19 @@ function isDismissError(error: unknown): boolean {
   return code === -1 || /closed|cancel|denied|rejected by user|user rejected|declined/i.test(message);
 }
 
-async function linkWalletSession(address: string, walletName: string): Promise<WorkspaceSession | null> {
-  try {
-    const response = await fetch("/api/v1/workspace/connect", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ walletAddress: address, walletName }),
-    });
-    if (!response.ok) return null;
-    const text = await response.text();
-    if (!text.trim()) return null;
-    const parsed = JSON.parse(text) as { data?: unknown };
-    const data = (parsed?.data ?? parsed) as Partial<WorkspaceSession> | null;
-    if (!data || typeof data !== "object" || typeof data.actorId !== "string") return null;
-    return data as WorkspaceSession;
-  } catch {
-    return null;
-  }
+async function signIn(walletId: string, walletAddress: string, walletName: string): Promise<WorkspaceSession> {
+  const challenge = await apiPost<{ challengeId: string; message: string }>("/api/v1/session/challenge", { walletAddress });
+  const signature = await signWalletMessage(walletId, walletAddress, challenge.message);
+  return apiPost<WorkspaceSession>("/api/v1/session/connect", {
+    walletAddress,
+    walletName,
+    challengeId: challenge.challengeId,
+    signature,
+  });
 }
 
-function publishActor(nextActorId: string, source: "wallet" | "manual") {
-  setStoredActorId(nextActorId);
-  if (typeof window !== "undefined") {
-    if (nextActorId) window.localStorage.setItem(ACTOR_SOURCE_KEY, source);
-    else window.localStorage.removeItem(ACTOR_SOURCE_KEY);
-  }
-  window.dispatchEvent(new CustomEvent("asgard:actor-updated", { detail: { actorId: nextActorId, source } }));
+function announceSession() {
+  window.dispatchEvent(new CustomEvent("asgard:actor-updated"));
   window.dispatchEvent(new CustomEvent("asgard:data-changed"));
 }
 
@@ -168,26 +156,22 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const [walletPickerOpen, setWalletPickerOpen] = useState(false);
   const [profile, setProfile] = useState<WorkspaceProfile>(emptyProfile);
   const [actorId, setActorId] = useState("");
+  const [role, setRole] = useState("");
   const [orgModalOpen, setOrgModalOpen] = useState(false);
-  const relinkAttempted = useRef(false);
 
   useEffect(() => {
-    const storedWallet = readWallet();
-    setWallet(storedWallet);
-    setProfile(readProfile());
-    const storedActor = currentActorId();
-    setActorId(storedActor);
-    setHydrated(true);
-
-    if (storedWallet && !storedActor && !relinkAttempted.current) {
-      relinkAttempted.current = true;
-      void linkWalletSession(storedWallet.address, storedWallet.walletName).then((session) => {
-        if (session?.actorId) {
-          publishActor(session.actorId, "wallet");
-          setActorId(session.actorId);
-        }
-      });
+    const session = readSession();
+    // A wallet without a live session is only a remembered address, so ask to sign in again.
+    if (session) {
+      setWallet(readWallet());
+      setActorId(session.actorId);
+      setRole(session.role);
+    } else {
+      storeSession(null);
+      window.localStorage.removeItem(WALLET_KEY);
     }
+    setProfile(readProfile());
+    setHydrated(true);
 
     function onStorage(event: StorageEvent) {
       if (event.key === WALLET_KEY) setWallet(readWallet());
@@ -215,6 +199,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     setWalletError(null);
     try {
       const linked = await connectWalletById(walletId);
+      const session = await signIn(linked.walletId, linked.address, linked.walletName);
+      storeSession(session);
+      setActorId(session.actorId);
+      setRole(session.role);
       const next: StoredWallet = {
         address: linked.address,
         walletId: linked.walletId,
@@ -225,18 +213,11 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       setWallet(next);
       setWalletPickerOpen(false);
 
-      const session = await linkWalletSession(next.address, next.walletName);
-      if (session?.actorId) {
-        publishActor(session.actorId, "wallet");
-        setActorId(session.actorId);
-      } else {
-        window.dispatchEvent(new CustomEvent("asgard:wallet-connected", { detail: next }));
-        window.dispatchEvent(new CustomEvent("asgard:data-changed"));
-      }
+      announceSession();
 
       const storedProfile = readProfile();
       let nextProfile = storedProfile;
-      const remoteName = session?.organizationName?.trim() || "";
+      const remoteName = session.organizationName.trim();
       if (!storedProfile.organizationName && remoteName && !/^novaworks/i.test(remoteName)) {
         nextProfile = { ...storedProfile, organizationName: remoteName };
         window.localStorage.setItem(PROFILE_KEY, JSON.stringify(nextProfile));
@@ -244,7 +225,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         window.dispatchEvent(new CustomEvent("asgard:workspace-updated", { detail: nextProfile }));
         window.dispatchEvent(new CustomEvent("asgard:data-changed"));
       }
-      if (!nextProfile.organizationName) setOrgModalOpen(true);
+      if (!nextProfile.organizationName && session.role === "admin") setOrgModalOpen(true);
     } catch (error) {
       if (error instanceof WalletNotInstalledError) {
         setWalletError(error.message);
@@ -258,17 +239,13 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
   const disconnectWallet = useCallback(async () => {
     setWalletError(null);
-    const source = window.localStorage.getItem(ACTOR_SOURCE_KEY);
     window.localStorage.removeItem(WALLET_KEY);
     setWallet(null);
     await disconnectWalletSession();
-    if (source !== "manual") {
-      window.localStorage.removeItem("asgard.actorId");
-      window.localStorage.removeItem(ACTOR_SOURCE_KEY);
-      const fallback = currentActorId();
-      setActorId(fallback);
-      window.dispatchEvent(new CustomEvent("asgard:actor-updated", { detail: { actorId: fallback, source: "none" } }));
-    }
+    storeSession(null);
+    setActorId("");
+    setRole("");
+    window.dispatchEvent(new CustomEvent("asgard:actor-updated"));
     window.dispatchEvent(new CustomEvent("asgard:wallet-disconnected"));
     window.dispatchEvent(new CustomEvent("asgard:data-changed"));
   }, []);
@@ -286,21 +263,15 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     window.dispatchEvent(new CustomEvent("asgard:data-changed"));
 
     let synced = false;
-    if (currentActorId()) {
+    if (readSession()) {
       try {
         await apiPatch("/api/v1/organization", { name: next.organizationName });
         synced = true;
       } catch {
-        // Older API deployments keep the workspace name in this browser; Settings shows the scope.
+        // Only the admin can rename the shared workspace; others keep the name in this browser.
       }
     }
     return { synced };
-  }, []);
-
-  const saveActorId = useCallback((value: string) => {
-    const normalized = value.trim();
-    publishActor(normalized, "manual");
-    setActorId(normalized);
   }, []);
 
   const value = useMemo<WorkspaceContextValue>(() => ({
@@ -317,7 +288,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     profile,
     saveWorkspace,
     actorId,
-    saveActorId,
+    role,
     orgModalOpen,
     openOrgModal,
     closeOrgModal,
@@ -335,7 +306,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     profile,
     saveWorkspace,
     actorId,
-    saveActorId,
+    role,
     orgModalOpen,
     openOrgModal,
     closeOrgModal,
@@ -410,7 +381,7 @@ function WalletPickerModal() {
         <div className="eyebrow">Stellar wallet</div>
         <h2 id="wallet-picker-title">Connect a wallet</h2>
         <p className="modal-description">
-          Pick the wallet you use for Stellar. Asgard only reads your public address. It never asks for your secret key.
+          Pick the wallet you use for Stellar. You will be asked to sign a short login message. It costs nothing and cannot move money. Asgard never asks for your secret key.
         </p>
         <div className="wallet-option-list">
           {walletOptions.map((option) => {

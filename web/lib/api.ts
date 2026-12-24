@@ -135,30 +135,39 @@ export class AsgardApiError extends Error {
   }
 }
 
-const configuredActor = (process.env.NEXT_PUBLIC_ASGARD_USER_ID || "").trim();
+const SESSION_KEY = "asgard.session.v2";
 
-export function currentActorId(): string {
-  if (typeof window !== "undefined") {
-    const stored = window.localStorage.getItem("asgard.actorId")?.trim();
-    if (stored) return stored;
-  }
-  return configuredActor;
+export interface StoredSession {
+  actorId: string;
+  role: string;
+  token: string;
+  expiresAt: string;
 }
 
-export function setStoredActorId(value: string): void {
+export function readSession(): StoredSession | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(SESSION_KEY) || "null") as Partial<StoredSession> | null;
+    if (!parsed || typeof parsed.token !== "string" || typeof parsed.actorId !== "string") return null;
+    if (!parsed.expiresAt || new Date(parsed.expiresAt).getTime() <= Date.now()) return null;
+    return { actorId: parsed.actorId, role: parsed.role || "requester", token: parsed.token, expiresAt: parsed.expiresAt };
+  } catch {
+    return null;
+  }
+}
+
+export function storeSession(session: StoredSession | null): void {
   if (typeof window === "undefined") return;
-  const normalized = value.trim();
-  if (normalized) window.localStorage.setItem("asgard.actorId", normalized);
-  else window.localStorage.removeItem("asgard.actorId");
+  if (session) {
+    const { actorId, role, token, expiresAt } = session;
+    window.localStorage.setItem(SESSION_KEY, JSON.stringify({ actorId, role, token, expiresAt }));
+  } else {
+    window.localStorage.removeItem(SESSION_KEY);
+  }
 }
 
 function messageForResponse(message: string, status: number, code: string): string {
-  if (status === 401 && /x-user-id/i.test(message)) {
-    return "Please connect your wallet or add your login code in Settings, then try again.";
-  }
-  if (status === 401 && /x-user-id must be a uuid|valid x-user-id/i.test(message)) {
-    return "Your saved login code is not right. Open Settings and add it again, or connect your wallet.";
-  }
+  if (status === 401 && code === "SESSION_EXPIRED") return "Your session has ended. Connect your wallet again.";
   if (status === 204) {
     return "We did not get any data back. Please try again in a moment.";
   }
@@ -172,8 +181,8 @@ function messageForResponse(message: string, status: number, code: string): stri
 async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   headers.set("content-type", "application/json");
-  const actor = currentActorId();
-  if (actor) headers.set("x-user-id", actor);
+  const session = readSession();
+  if (session) headers.set("authorization", `Bearer ${session.token}`);
 
   let response: Response;
   try {

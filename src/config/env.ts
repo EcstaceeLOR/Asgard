@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
 import type { StellarNetwork } from "../domain/types.js";
 
@@ -16,6 +17,10 @@ const envSchema = z.object({
   SOROBAN_RPC_URL: z.string().url(),
   SOROBAN_CONTRACT_ID: sorobanContractId,
   STELLAR_SIGNER_SECRET: stellarSecret.optional().or(z.literal("")),
+  /** Public key of the financial manager, the organization's only admin. */
+  ASGARD_ADMIN_WALLET: stellarPublicKey.optional().or(z.literal("")),
+  ASGARD_SESSION_SECRET: z.string().min(32).optional().or(z.literal("")),
+  ASGARD_WEB_ORIGIN: z.string().url().optional().or(z.literal("")),
   TREASURY_ASSET_CODE: z.string().trim().min(1).max(12),
   TREASURY_ASSET_ISSUER: stellarPublicKey,
   TREASURY_ASSET_DECIMALS: z.coerce.number().int().min(0).max(7),
@@ -39,11 +44,21 @@ export interface AppConfig {
   sorobanRpcUrl: string;
   sorobanContractId: string;
   stellarSignerSecret: string | undefined;
+  webOrigin: string | undefined;
+  adminWallet: string | undefined;
+  sessionSecret: string;
   treasuryAsset: {
     code: string;
     issuer: string;
     decimals: number;
   };
+}
+
+/** Falls back to a key derived from the signer, so sessions survive restarts without extra setup. */
+function deriveSessionSecret(signerSecret: string | undefined): string {
+  return signerSecret
+    ? createHash("sha256").update(`asgard-session:${signerSecret}`).digest("hex")
+    : randomBytes(32).toString("hex");
 }
 
 export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -63,6 +78,9 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
     sorobanRpcUrl: parsed.data.SOROBAN_RPC_URL,
     sorobanContractId: parsed.data.SOROBAN_CONTRACT_ID,
     stellarSignerSecret: parsed.data.STELLAR_SIGNER_SECRET || undefined,
+    webOrigin: parsed.data.ASGARD_WEB_ORIGIN || undefined,
+    adminWallet: parsed.data.ASGARD_ADMIN_WALLET || undefined,
+    sessionSecret: parsed.data.ASGARD_SESSION_SECRET || deriveSessionSecret(parsed.data.STELLAR_SIGNER_SECRET),
     treasuryAsset: {
       code: parsed.data.TREASURY_ASSET_CODE,
       issuer: parsed.data.TREASURY_ASSET_ISSUER,

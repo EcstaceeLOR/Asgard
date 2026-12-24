@@ -6,8 +6,6 @@ import {
   Check,
   CheckCircle2,
   Copy,
-  Fingerprint,
-  KeyRound,
   Loader2,
   LogOut,
   Save,
@@ -26,7 +24,6 @@ import { useWorkspace } from "../../lib/workspace";
 import { AppShell } from "../navigation";
 import { Header } from "../components";
 
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const SUPPORTED_WALLETS = "Varial (formerly Freighter), xBull, Rabet, and Hana";
 
 export default function SettingsPage() {
@@ -38,7 +35,7 @@ export default function SettingsPage() {
     connectWallet,
     disconnectWallet,
     actorId,
-    saveActorId,
+    role,
   } = useWorkspace();
   const [organizationName, setOrganizationName] = useState("");
   const [operatorName, setOperatorName] = useState("");
@@ -46,10 +43,7 @@ export default function SettingsPage() {
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileMessage, setProfileMessage] = useState<string | null>(null);
   const [profileError, setProfileError] = useState<string | null>(null);
-  const [actorInput, setActorInput] = useState("");
-  const [actorMessage, setActorMessage] = useState<string | null>(null);
-  const [actorError, setActorError] = useState<string | null>(null);
-  const [copied, setCopied] = useState<"wallet" | "actor" | null>(null);
+  const [copied, setCopied] = useState<"wallet" | null>(null);
   const [treasury, setTreasury] = useState<TreasuryOverview | null>(null);
 
   useEffect(() => {
@@ -57,8 +51,7 @@ export default function SettingsPage() {
     setOrganizationName(profile.organizationName);
     setOperatorName(profile.operatorName);
     setOperatorRole(profile.operatorRole);
-    setActorInput(actorId);
-  }, [hydrated, profile.organizationName, profile.operatorName, profile.operatorRole, actorId]);
+  }, [hydrated, profile.organizationName, profile.operatorName, profile.operatorRole]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -88,27 +81,7 @@ export default function SettingsPage() {
     }
   }
 
-  function submitActor(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setActorMessage(null);
-    setActorError(null);
-    const normalized = actorInput.trim();
-    if (!UUID_PATTERN.test(normalized)) {
-      setActorError("That login code does not look right. Ask for the full code and try again.");
-      return;
-    }
-    saveActorId(normalized);
-    setActorMessage("Login code saved. You can now approve payments and see your history.");
-  }
-
-  function clearActor() {
-    saveActorId("");
-    setActorInput("");
-    setActorError(null);
-    setActorMessage("Login code removed from this browser.");
-  }
-
-  async function copyText(value: string, kind: "wallet" | "actor") {
+  async function copyText(value: string, kind: "wallet") {
     try {
       await navigator.clipboard.writeText(value);
       setCopied(kind);
@@ -236,7 +209,7 @@ export default function SettingsPage() {
               <div className="empty-state compact wallet-empty">
                 <Wallet size={24} aria-hidden="true" />
                 <strong>No wallet connected</strong>
-                <p>You can use {SUPPORTED_WALLETS}. We only ask for your public address, never your secret key.</p>
+                <p>You can use {SUPPORTED_WALLETS}. You sign a short message to log in. We never ask for your secret key.</p>
                 <button type="button" className="btn btn-primary btn-small" onClick={connectWallet} disabled={!hydrated}>
                   <Wallet size={15} aria-hidden="true" />Connect wallet
                 </button>
@@ -245,68 +218,19 @@ export default function SettingsPage() {
           </section>
 
           <section className="panel panel-pad">
-            <details className="advanced-panel">
-              <summary>
-                <span className="panel-glyph"><KeyRound size={20} aria-hidden="true" /></span>
-                <span>
-                  <strong>Advanced: login code</strong>
-                  <small>Most people do not need this. Connect your wallet instead.</small>
-                </span>
-              </summary>
-              <div className="advanced-body">
-                <div className={`identity-status${actorId ? " is-linked" : " is-missing"}`}>
-                  {actorId ? <ShieldCheck size={17} aria-hidden="true" /> : <AlertTriangle size={17} aria-hidden="true" />}
-                  <div>
-                    <strong>{actorId ? "You are signed in" : "You are not signed in"}</strong>
-                    <p>
-                      {actorId
-                        ? wallet
-                          ? "Your wallet is linked to your workspace account."
-                          : "This browser is using a saved login code for your workspace account."
-                        : "Connect a wallet to sign in, or ask your workspace owner for a login code."}
-                    </p>
-                  </div>
-                </div>
-                {actorId && (
-                  <div className="readonly-row actor-row">
-                    <span>Your login code</span>
-                    <code title={actorId}>{actorId}</code>
-                    <button type="button" className="icon-button" onClick={() => void copyText(actorId, "actor")} aria-label="Copy login code">
-                      {copied === "actor" ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
-                    </button>
-                  </div>
-                )}
-                <form onSubmit={submitActor} className="actor-form">
-                  <label className="field">
-                    <span>Login code</span>
-                    <div className="input-affix">
-                      <input
-                        className="input"
-                        value={actorInput}
-                        onChange={(event) => setActorInput(event.target.value)}
-                        placeholder="Paste your login code here"
-                        spellCheck={false}
-                        autoComplete="off"
-                      />
-                      <Fingerprint size={15} aria-hidden="true" />
-                    </div>
-                  </label>
-                  {actorMessage && <div className="success-banner" role="status"><CheckCircle2 size={16} aria-hidden="true" />{actorMessage}</div>}
-                  {actorError && <div className="inline-error" role="alert"><AlertTriangle size={15} aria-hidden="true" /><span>{actorError}</span></div>}
-                  <div className="form-actions">
-                    <button type="submit" className="btn btn-primary btn-small" disabled={!hydrated}>
-                      <Save size={14} aria-hidden="true" />Save login code
-                    </button>
-                    <button type="button" className="btn btn-ghost btn-small" onClick={clearActor} disabled={!actorId && !actorInput}>
-                      Remove login code
-                    </button>
-                  </div>
-                </form>
-                <p className="settings-hint">
-                  A login code lets this browser act for a workspace user. You only need it if you cannot connect a wallet.
+            <div className={`identity-status${actorId ? " is-linked" : " is-missing"}`}>
+              {actorId ? <ShieldCheck size={17} aria-hidden="true" /> : <AlertTriangle size={17} aria-hidden="true" />}
+              <div>
+                <strong>{!actorId ? "You are not signed in" : role === "admin" ? "You are the admin" : "You can request payments"}</strong>
+                <p>
+                  {!actorId
+                    ? "Connect a wallet and sign the login message to continue."
+                    : role === "admin"
+                      ? "As the financial manager, you approve payments and send the money."
+                      : "The financial manager is the only admin. They approve payments and send the money."}
                 </p>
               </div>
-            </details>
+            </div>
           </section>
         </div>
       </div>

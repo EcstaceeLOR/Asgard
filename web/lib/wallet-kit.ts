@@ -3,9 +3,9 @@
 /**
  * Stellar browser-wallet connectors.
  *
- * These talk directly to each wallet's injected provider so the app ships no
- * heavyweight wallet SDK. Varial (formerly Freighter) uses the Freighter API
- * global, while xBull, Rabet, and Hana expose their own injected SDKs.
+ * Varial (formerly Freighter) is reached through its official SDK, because the
+ * extension does not add an API to the page by itself. xBull, Rabet, and Hana
+ * expose their own injected providers.
  */
 
 export interface WalletOption {
@@ -27,29 +27,34 @@ export class WalletNotInstalledError extends Error {
 }
 
 type UnknownRecord = Record<string, unknown>;
+type SignMessage = (message: string, options?: { address?: string }) => Promise<unknown>;
+
+const varialSdk = () => import("@stellar/varial-sdk");
+let varialFound = false;
+
+/** Varial can only be detected by asking it, so the answer is cached for detect(). */
+function probeVarial(): boolean {
+  if (!varialFound) {
+    void varialSdk().then((sdk) => sdk.isConnected()).then((result) => { varialFound = Boolean(result.isConnected); }).catch(() => undefined);
+  }
+  return varialFound;
+}
 
 declare global {
   interface Window {
-    freighterApi?: {
-      requestAccess?: () => Promise<{ address?: string; error?: unknown } | string>;
-      getAddress?: () => Promise<{ address?: string; error?: unknown } | string>;
-      isConnected?: () => Promise<{ isConnected?: boolean; error?: unknown } | boolean>;
-    };
-    varialApi?: Window["freighterApi"];
-    freighter?: {
-      getPublicKey?: () => Promise<string>;
-      getAddress?: () => Promise<{ address?: string } | string>;
-    };
     xBullSDK?: {
       connect?: (params: { canRequestPublicKey: boolean; canRequestSign: boolean }) => Promise<unknown>;
       getPublicKey?: () => Promise<string>;
+      signMessage?: SignMessage;
     };
     rabet?: {
       connect?: () => Promise<{ publicKey?: string } | string>;
+      signMessage?: SignMessage;
     };
     hanaWallet?: {
       stellar?: {
         getPublicKey?: () => Promise<string>;
+        signMessage?: SignMessage;
       };
     };
   }
@@ -62,7 +67,7 @@ export const walletOptions: WalletOption[] = [
     tagline: "Browser extension · formerly Freighter",
     tone: "violet",
     installUrl: "https://www.varialwallet.com",
-    detect: () => Boolean(typeof window !== "undefined" && (window.freighterApi || window.varialApi || window.freighter)),
+    detect: () => typeof window !== "undefined" && probeVarial(),
   },
   {
     id: "xbull",
@@ -126,31 +131,11 @@ function normalizeWalletError(reason: unknown, fallback: string): Error {
 }
 
 async function connectVarial(): Promise<string> {
-  const api = window.freighterApi || window.varialApi;
-  if (api) {
-    if (api.requestAccess) {
-      const access = await api.requestAccess();
-      const address = unwrapAddress(access);
-      if (address) return address;
-    }
-    if (api.getAddress) {
-      const current = await api.getAddress();
-      const currentAddress = unwrapAddress(current);
-      if (currentAddress) return currentAddress;
-    }
-    if (api.requestAccess || api.getAddress) {
-      throw new Error("Varial did not return a public key. Unlock the wallet, allow this site, and try again.");
-    }
-  }
-  if (window.freighter?.getPublicKey) {
-    const address = await window.freighter.getPublicKey();
-    if (address) return address;
-  }
-  if (window.freighter?.getAddress) {
-    const current = unwrapAddress(await window.freighter.getAddress());
-    if (current) return current;
-  }
-  throw new WalletNotInstalledError("Varial", "https://www.varialwallet.com");
+  const sdk = await varialSdk();
+  if (!(await sdk.isConnected()).isConnected) throw new WalletNotInstalledError("Varial", "https://www.varialwallet.com");
+  const address = unwrapAddress(await sdk.requestAccess());
+  if (!address) throw new Error("Varial did not return a public key. Unlock the wallet, allow this site, and try again.");
+  return address;
 }
 
 async function connectXBull(): Promise<string> {
@@ -203,11 +188,41 @@ export async function connectWalletById(id: string): Promise<{ address: string; 
   };
 }
 
-export async function disconnectWalletSession(): Promise<void> {
-  const api = typeof window !== "undefined" ? window.freighterApi || window.varialApi : undefined;
+function toBase64(bytes: Uint8Array): string {
+  return btoa(String.fromCharCode(...bytes));
+}
+
+function unwrapSignature(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (value instanceof Uint8Array) return toBase64(value);
+  if (!value || typeof value !== "object") return "";
+  const record = value as UnknownRecord;
+  if (record.error) throw record.error;
+  return unwrapSignature(record.signedMessage ?? record.signature);
+}
+
+/** Asks the wallet to sign the login challenge, which proves the user controls the address. */
+export async function signWalletMessage(id: string, address: string, message: string): Promise<string> {
   try {
-    const maybeDisconnect = api as unknown as { disconnect?: () => Promise<void> } | undefined;
-    await maybeDisconnect?.disconnect?.();
+    let result: unknown;
+    if (id === "varial") {
+      result = await (await varialSdk()).signMessage(message, { address });
+    } else {
+      const provider = id === "xbull" ? window.xBullSDK : id === "rabet" ? window.rabet : window.hanaWallet?.stellar;
+      if (!provider?.signMessage) throw new Error("This wallet cannot sign login messages yet. Please use Varial.");
+      result = await provider.signMessage(message, { address });
+    }
+    const signature = unwrapSignature(result);
+    if (!signature) throw new Error("The wallet did not sign the login message. Please try again.");
+    return signature;
+  } catch (reason) {
+    throw normalizeWalletError(reason, "The wallet did not sign the login message. Please try again.");
+  }
+}
+
+export async function disconnectWalletSession(): Promise<void> {
+  try {
+    // Asgard keeps no wallet session of its own beyond the login token.
   } catch {
     // Disconnecting the local session is enough if the wallet doesn't support it.
   }

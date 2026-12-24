@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
+import { Keypair } from "@stellar/stellar-sdk";
 import { loadConfig } from "../src/config/env.js";
 import { createApiServer } from "../src/api/server.js";
 import { createDbPool } from "../src/db/client.js";
@@ -32,6 +33,7 @@ const ids = {
 interface ApiSuccess<T> { data: T; meta: { requestId: string; timestamp: string } }
 interface ApiFailure { error: { code: string; message: string }; meta: { requestId: string; timestamp: string } }
 
+const managerWallet = Keypair.random();
 let pool: Pool | undefined;
 let server: Server | undefined;
 let baseUrl = "";
@@ -41,11 +43,12 @@ function amount(whole: number): string {
   return String(whole * 10_000_000);
 }
 
-async function api<T>(path: string, options: { actor?: string; method?: string; body?: unknown } = {}): Promise<{ status: number; body: ApiSuccess<T> | ApiFailure }> {
+async function api<T>(path: string, options: { actor?: string; token?: string; method?: string; body?: unknown } = {}): Promise<{ status: number; body: ApiSuccess<T> | ApiFailure }> {
   const init: RequestInit = {
     method: options.method ?? "GET",
     headers: {
       ...(options.actor ? { "x-user-id": options.actor } : {}),
+      ...(options.token ? { authorization: `Bearer ${options.token}` } : {}),
       ...(options.body === undefined ? {} : { "content-type": "application/json" }),
     },
   };
@@ -98,8 +101,9 @@ async function startApi(): Promise<void> {
     config.stellarNetwork,
   );
   server = createApiServer({
-    treasuryRepository: new TreasuryRepository(pool),
-    paymentRequestService: new PaymentRequestService(pool),
+    treasuryRepository: new TreasuryRepository(pool, { adminWallet: managerWallet.publicKey(), firstWalletIsAdmin: false }),
+    auth: { sessionSecret: "integration-secret", trustUserHeader: true },
+    paymentRequestService: new PaymentRequestService(pool, adapter),
     settlementService: new SettlementService(pool, adapter),
     workflowService: new WorkflowService(pool, adapter),
   });
@@ -180,6 +184,8 @@ test("API workflow preserves policy evidence, authorization, idempotency, and ho
   assert.equal(approval.status, 201);
   assert.equal(success(approval).paymentRequest.status, "approved");
   assert.equal(success(approval).approval.decision, "approved");
+  const readyToSend = await api<Array<{ id: string; status: string }>>("/api/v1/approvals", { actor: ids.admin });
+  assert.equal(success(readyToSend).find((item) => item.id === createdData.paymentRequest.id)?.status, "approved");
 
   const settlement = await api<{ settlement: { status: string; failureCode: string | null; failureMessage: string | null } }>(`/api/v1/payment-requests/${createdData.paymentRequest.id}/settlement`, {
     actor: ids.admin,
@@ -216,7 +222,6 @@ test("policy failures explain unauthorized budgets, reserve floors, and insuffic
   const scenarios = [
     { suffix: "unauthorized-budget", overrides: { categoryKey: "payroll" }, check: "category_allocation_match" },
     { suffix: "payroll-vendor", overrides: { allocationId: ids.payroll, categoryKey: "development" }, check: "category_allocation_match" },
-    { suffix: "protected-floor", overrides: { allocationId: ids.payroll, categoryKey: "payroll", amount: amount(1) }, check: "available_funds" },
     { suffix: "insufficient-capacity", overrides: { allocationId: ids.beta, categoryKey: "development", amount: amount(15_001) }, check: "available_funds" },
   ];
   for (const scenario of scenarios) {
@@ -335,70 +340,48 @@ test("cancelling a hold returns the money, and a settled hold becomes spending",
   assert.equal(after.spent - before.spent, BigInt(amount(100)));
 });
 
-test("wallet connection maps a Stellar account to a workspace actor and organization renames are authorized", { skip: !enabled }, async () => {
+interface Session { actorId: string; role: string; token: string }
+
+async function login(wallet: Keypair, signer: Keypair = wallet): Promise<{ status: number; body: ApiSuccess<Session> | ApiFailure; replay: () => Promise<{ status: number; body: ApiSuccess<Session> | ApiFailure }> }> {
+  const walletAddress = wallet.publicKey();
+  const challenge = success(await api<{ challengeId: string; message: string }>("/api/v1/session/challenge", { method: "POST", body: { walletAddress } }));
+  const signature = Buffer.from(signer.signMessage(challenge.message)).toString("base64");
+  const connect = () => api<Session>("/api/v1/session/connect", { method: "POST", body: { walletAddress, challengeId: challenge.challengeId, signature } });
+  return { ...await connect(), replay: connect };
+}
+
+test("only the financial manager's signed wallet becomes admin", { skip: !enabled }, async () => {
   assert.ok(pool);
-  const walletAddress = `G${"A".repeat(55)}`;
+  const visitorWallet = Keypair.random();
   const original = await pool.query<{ name: string }>("SELECT name FROM organizations WHERE id = $1", [ids.organization]);
-  const originalName = original.rows[0]?.name;
-  assert.ok(originalName);
-
   try {
-    const invalid = await api<unknown>("/api/v1/workspace/connect", {
-      method: "POST",
-      body: { walletAddress: "not-a-stellar-key", walletName: "Varial" },
-    });
-    failure(invalid, 400, "INVALID_INPUT");
+    failure(await login(managerWallet, visitorWallet), 401, "UNAUTHENTICATED");
 
-    const connected = await api<{ actorId: string; organizationId: string; walletAddress: string; walletName: string | null; role: string }>("/api/v1/workspace/connect", {
-      method: "POST",
-      body: { walletAddress, walletName: "Varial" },
-    });
-    assert.equal(connected.status, 200, JSON.stringify(connected.body));
-    const session = success(connected);
-    assert.equal(session.organizationId, ids.organization);
-    assert.equal(session.walletAddress, walletAddress);
-    assert.equal(session.walletName, "Varial");
-    assert.equal(session.role, "admin");
+    const manager = await login(managerWallet);
+    assert.equal(success(manager).role, "admin");
+    assert.equal(success(manager).actorId, ids.admin);
+    failure(await manager.replay(), 401, "UNAUTHENTICATED");
 
-    const replay = await api<{ actorId: string }>("/api/v1/workspace/connect", {
-      method: "POST",
-      body: { walletAddress, walletName: "Varial" },
-    });
-    assert.equal(replay.status, 200);
-    assert.equal(success(replay).actorId, session.actorId);
+    const visitor = success(await login(visitorWallet));
+    assert.equal(visitor.role, "requester");
+    assert.equal(success(await login(visitorWallet)).actorId, visitor.actorId);
 
-    const overview = await api<{ organizationName: string }>("/api/v1/treasury");
-    assert.equal(overview.status, 200);
-    assert.equal(success(overview).organizationName, originalName);
+    const rename = (token: string, name: string) => api<{ organization: { name: string } }>("/api/v1/organization", { token, method: "PATCH", body: { name } });
+    failure(await rename(visitor.token, "Taken over"), 403, "FORBIDDEN");
+    failure(await rename(`${success(manager).token}x`, "Taken over"), 401, "SESSION_EXPIRED");
+    failure(await rename(success(manager).token, "x"), 400, "INVALID_INPUT");
+    assert.equal(success(await rename(success(manager).token, "Integration Workspace")).organization.name, "Integration Workspace");
 
-    const renamed = await api<{ organization: { id: string; name: string } }>("/api/v1/organization", {
-      actor: session.actorId,
-      method: "PATCH",
-      body: { name: "Integration Workspace" },
-    });
-    assert.equal(renamed.status, 200, JSON.stringify(renamed.body));
-    assert.equal(success(renamed).organization.name, "Integration Workspace");
-
-    const forbidden = await api<unknown>("/api/v1/organization", {
-      actor: ids.requester,
-      method: "PATCH",
-      body: { name: "Unauthorized Rename" },
-    });
-    failure(forbidden, 403, "FORBIDDEN");
-
-    const tooShort = await api<unknown>("/api/v1/organization", {
-      actor: session.actorId,
-      method: "PATCH",
-      body: { name: "x" },
-    });
-    failure(tooShort, 400, "INVALID_INPUT");
+    await assert.rejects(pool.query("UPDATE users SET role = 'admin' WHERE id = $1", [visitor.actorId]), /users_one_admin_per_organization/);
   } finally {
-    await pool.query("UPDATE organizations SET name = $2 WHERE id = $1", [ids.organization, originalName]);
-    await pool.query("UPDATE users SET wallet_address = NULL, wallet_name = NULL WHERE wallet_address = $1", [walletAddress]);
+    await pool.query("UPDATE organizations SET name = $2 WHERE id = $1", [ids.organization, original.rows[0]?.name]);
+    await pool.query("UPDATE users SET wallet_address = NULL, wallet_name = NULL WHERE id = $1", [ids.admin]);
+    await pool.query("DELETE FROM users WHERE wallet_address = $1", [visitorWallet.publicKey()]);
+    await pool.query("DELETE FROM wallet_auth_challenges WHERE wallet_address = ANY($1)", [[managerWallet.publicKey(), visitorWallet.publicKey()]]);
   }
 });
 
-test("live Stellar smoke flow is opt-in and requires explicit signer and contract configuration", { skip: !enabled || process.env.ASGARD_LIVE_STELLAR !== "1" }, async () => {
+test("live Stellar smoke flow is opt-in and requires explicit signer and contract configuration", { skip: !enabled || process.env.ASGARD_LIVE_STELLAR !== "1" }, async (context: TestContext) => {
   const config = loadConfig();
   assert.ok(config.stellarSignerSecret, "ASGARD_LIVE_STELLAR=1 requires STELLAR_SIGNER_SECRET");
   assert.doesNotMatch(config.sorobanContractId, /X{5}/, "ASGARD_LIVE_STELLAR=1 requires a deployed Soroban contract ID");
@@ -413,6 +396,13 @@ test("live Stellar smoke flow is opt-in and requires explicit signer and contrac
   const paymentId = success(created).paymentRequest.id;
   createdPaymentIds.push(paymentId);
   assert.equal(success(created).paymentRequest.status, "pending_approval");
+  assert.ok(pool);
+  const held = await pool.query<{ soroban_reservation_id: string | null; transaction_hash: string | null }>(
+    "SELECT soroban_reservation_id, transaction_hash FROM reservations WHERE payment_request_id = $1", [paymentId],
+  );
+  assert.ok(held.rows[0]?.soroban_reservation_id, "the money must be held on Soroban before approval");
+  context.diagnostic(`Hold transaction ${held.rows[0].transaction_hash}`);
+  const before = await balances(ids.alpha);
   const approval = await api<{ paymentRequest: { status: string } }>(`/api/v1/payment-requests/${paymentId}/approval`, {
     actor: ids.admin,
     method: "POST",
@@ -429,9 +419,13 @@ test("live Stellar smoke flow is opt-in and requires explicit signer and contrac
   assert.equal(record.status, "confirmed", JSON.stringify(record));
   assert.ok(record.transactionHash, "confirmed settlement must include a Stellar transaction hash");
   assert.match(record.explorerUrl ?? "", /stellar\.expert\/explorer\/testnet\/tx\//);
+  context.diagnostic(`Payment transaction ${record.transactionHash}`);
+  const after = await balances(ids.alpha);
+  assert.equal(before.reserved - after.reserved, BigInt(amount(1)));
+  assert.equal(after.spent - before.spent, BigInt(amount(1)));
 
-  assert.ok(pool);
   const reconciliation = createReconciliationWorker(pool, config.sorobanRpcUrl, config.sorobanContractId);
   const result = await reconciliation.runOnce();
   assert.equal(result.contractId, config.sorobanContractId);
+  assert.ok(result.scannedTo >= result.scannedFrom);
 });

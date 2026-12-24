@@ -109,7 +109,7 @@ vercel --prod
 
 `ASGARD_API_ORIGIN` must point to the deployed API, for example `https://asgard-api.example.com`. The Vercel build intentionally fails when production points to localhost or another non-HTTPS origin.
 
-Do not set `NEXT_PUBLIC_ASGARD_USER_ID` to the seeded admin UUID in production. It is a local testing fallback only. Mutation routes must be connected to real authentication before exposing them publicly.
+Set `ASGARD_ADMIN_WALLET` on the API to the financial manager's public key. That wallet becomes the only admin; every other wallet joins as a requester. In production the API accepts only sessions issued after a wallet signs its login challenge.
 
 ## 7. Smoke verification
 

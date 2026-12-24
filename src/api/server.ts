@@ -1,6 +1,8 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { randomUUID } from "node:crypto";
 import { URL } from "node:url";
+import { Keypair } from "@stellar/stellar-sdk";
+import { issueSessionToken, resolveActorId, type AuthOptions } from "./session.js";
 import { ApiError, isApiError } from "./errors.js";
 import { failureResponse, successResponse } from "./response.js";
 import type { TreasuryRepository } from "../db/repositories/treasury.js";
@@ -25,11 +27,14 @@ export interface ApiServerDependencies {
   paymentRequestService: PaymentRequestService;
   settlementService: SettlementService;
   workflowService: WorkflowService;
+  auth: AuthOptions;
+  webOrigin?: string;
   healthCheck?: () => Promise<Record<string, string>>;
 }
 
 const MAX_BODY_BYTES = 1_048_576;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const STELLAR_PUBLIC_KEY_PATTERN = /^G[A-Z2-7]{55}$/;
 
 async function readJsonBody(request: IncomingMessage): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];
@@ -100,14 +105,22 @@ function parseExpiresAt(body: Record<string, unknown>): Date | null {
   return date;
 }
 
-function actorId(request: IncomingMessage): string {
-  const value = request.headers["x-user-id"];
-  if (typeof value !== "string" || !value.trim()) {
-    throw new ApiError(401, "UNAUTHENTICATED", "x-user-id is required for this mutation");
+function verifyWalletSignature(walletAddress: string, message: string, signature: string): boolean {
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(signature)) return false;
+  try {
+    const bytes = Buffer.from(signature, "base64");
+    return bytes.length === 64 && Keypair.fromPublicKey(walletAddress).verifyMessage(message, bytes);
+  } catch {
+    return false;
   }
-  const normalized = value.trim();
-  if (!UUID_PATTERN.test(normalized)) throw new ApiError(401, "UNAUTHENTICATED", "x-user-id must be a UUID");
-  return normalized;
+}
+
+function requiredWalletAddress(body: Record<string, unknown>): string {
+  const walletAddress = requiredString(body, "walletAddress");
+  if (!STELLAR_PUBLIC_KEY_PATTERN.test(walletAddress)) {
+    throw new ApiError(400, "INVALID_INPUT", "walletAddress must be a valid Stellar public key");
+  }
+  return walletAddress;
 }
 
 function routeId(pathname: string, suffix: "/approval" | "/settlement" | ""): string | null {
@@ -118,12 +131,26 @@ function routeId(pathname: string, suffix: "/approval" | "/settlement" | ""): st
 }
 
 export function createApiServer(dependencies: ApiServerDependencies): Server {
+  const actorId = (request: IncomingMessage): string => resolveActorId(request, dependencies.auth);
   return createServer(async (request: IncomingMessage, response: ServerResponse) => {
     const requestId = request.headers["x-request-id"]?.toString() || randomUUID();
     const requestUrl = new URL(request.url || "/", "http://asgard.local");
 
+    if (dependencies.webOrigin) {
+      response.setHeader("access-control-allow-origin", dependencies.webOrigin);
+      response.setHeader("vary", "Origin");
+      response.setHeader("access-control-allow-headers", "content-type, authorization, x-request-id");
+      response.setHeader("access-control-allow-methods", "GET, POST, PATCH, OPTIONS");
+    }
+
     try {
-      if (request.method === "GET" && requestUrl.pathname === "/healthz") {
+      if (request.method === "OPTIONS") {
+        response.writeHead(204);
+        response.end();
+        return;
+      }
+
+      if (request.method === "GET" && (requestUrl.pathname === "/healthz" || requestUrl.pathname === "/readyz")) {
         try {
           const checks = await dependencies.healthCheck?.() ?? { database: "not_checked" };
           sendJson(response, 200, successResponse({ status: "ok", service: "asgard-api", ...checks }, requestId), requestId);
@@ -139,16 +166,36 @@ export function createApiServer(dependencies: ApiServerDependencies): Server {
         return;
       }
 
-      if (request.method === "POST" && requestUrl.pathname === "/api/v1/workspace/connect") {
+      if (request.method === "POST" && requestUrl.pathname === "/api/v1/session/challenge") {
+        const walletAddress = requiredWalletAddress(await readJsonBody(request));
+        const challengeId = randomUUID();
+        const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
+        const message = [
+          "Asgard wallet verification",
+          `Wallet: ${walletAddress}`,
+          `Challenge: ${challengeId}`,
+          `Expires: ${expiresAt.toISOString()}`,
+          "Sign this message to prove control of the wallet. This does not authorize a payment.",
+        ].join("\n");
+        const challenge = await dependencies.treasuryRepository.createWalletChallenge(challengeId, walletAddress, message, expiresAt);
+        sendJson(response, 200, successResponse(challenge, requestId), requestId);
+        return;
+      }
+
+      if (request.method === "POST" && requestUrl.pathname === "/api/v1/session/connect") {
         const body = await readJsonBody(request);
-        const walletAddress = requiredString(body, "walletAddress");
-        const walletNameValue = body.walletName;
-        if (walletNameValue !== undefined && walletNameValue !== null && typeof walletNameValue !== "string") {
-          throw new ApiError(400, "INVALID_INPUT", "walletName must be a string");
+        const walletAddress = requiredWalletAddress(body);
+        const challengeId = requiredUuid(body, "challengeId");
+        // Consumed before checking, so each challenge allows exactly one attempt.
+        const message = await dependencies.treasuryRepository.consumeWalletChallenge(challengeId, walletAddress);
+        if (!message) throw new ApiError(401, "UNAUTHENTICATED", "Wallet challenge is invalid, expired, or already used");
+        if (!verifyWalletSignature(walletAddress, message, requiredString(body, "signature"))) {
+          throw new ApiError(401, "UNAUTHENTICATED", "Wallet message signature could not be verified");
         }
-        const walletName = typeof walletNameValue === "string" && walletNameValue.trim() ? walletNameValue.trim().slice(0, 48) : null;
+        const walletName = nullableString(body, "walletName")?.slice(0, 48) ?? null;
         const session = await dependencies.treasuryRepository.connectWallet(walletAddress, walletName);
-        sendJson(response, 200, successResponse(session, requestId), requestId);
+        const { token, expiresAt } = issueSessionToken(session.actorId, dependencies.auth.sessionSecret);
+        sendJson(response, 200, successResponse({ ...session, token, expiresAt }, requestId), requestId);
         return;
       }
 
