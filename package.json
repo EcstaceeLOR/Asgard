@@ -2,7 +2,7 @@
   "name": "asgard",
   "version": "0.1.0",
   "private": true,
-  "description": "Commitment-aware treasury control for Stellar",
+  "description": "Budget-aware fund allocation and payments on Stellar",
   "type": "module",
   "engines": {
     "node": ">=20"

@@ -1,142 +1,153 @@
-import {
-  ArrowRight,
-  BarChart3,
-  CheckCircle2,
-  FileText,
-  LayoutDashboard,
-  ShieldCheck,
-  Wallet,
-} from "lucide-react";
+import { ArrowRight, ArrowUpRight, Check, LockKeyhole, X } from "lucide-react";
 import Link from "next/link";
 import { WalletControl } from "../lib/workspace";
-import { AsgardMark, RidgeArt } from "./brand";
+import { AsgardMark } from "./brand";
 
-const steps = [
-  {
-    number: "1",
-    title: "Make a budget",
-    text: "Choose a name and an amount for each team or project, like payroll, design, or operations.",
-  },
-  {
-    number: "2",
-    title: "Check every payment",
-    text: "Send a payment request. Asgard checks it against your rules and tells you in plain words if something is missing.",
-  },
-  {
-    number: "3",
-    title: "Approve and track",
-    text: "A second person can say yes to larger payments. Then you can see what was paid and download a report.",
-  },
+const explorer = "https://stellar.expert/explorer/testnet";
+const repository = "https://github.com/EcstaceeLOR/Asgard";
+
+const considered = [
+  { name: "Project Alpha", amount: "20,000 available", reason: "Named in the request, and allows development work", chosen: true },
+  { name: "Project Beta", amount: "15,000 available", reason: "Has the money, but this is not Beta's expense", chosen: false },
+  { name: "Payroll Reserve", amount: "12,000 available", reason: "Kept for salaries and benefits", chosen: false },
 ];
 
-const shortcuts = [
-  { href: "/dashboard", label: "Overview", text: "See your budgets and money at a glance.", icon: LayoutDashboard },
-  { href: "/payments", label: "Make a payment", text: "Fill in a simple form to request a payment.", icon: FileText },
-  { href: "/approvals", label: "Approve payments", text: "Say yes or no to payments that need your OK.", icon: CheckCircle2 },
-  { href: "/reports", label: "Reports", text: "View and download a summary for your records.", icon: BarChart3 },
+const balance = [
+  { label: "Payroll", amount: "4,000", share: 4, tone: "payroll" },
+  { label: "Another client's project", amount: "2,500", share: 2.5, tone: "client" },
+  { label: "Already promised", amount: "1,000", share: 1, tone: "promised" },
+  { label: "Free to spend", amount: "1,500", share: 1.5, tone: "free" },
+];
+
+const steps = [
+  { title: "Someone asks for a payment", text: "They say who to pay, how much and what it is for. They can pick a budget or let Asgard choose." },
+  { title: "Asgard finds the right budget", text: "It checks every budget against your rules and shows why each one can or cannot pay." },
+  { title: "The money is held", text: "The amount is set aside on Stellar straight away, so nobody else can promise the same funds." },
+  { title: "The financial manager decides", text: "One person approves or rejects. Approved payments are sent by a Stellar smart contract, and rejected ones free the money." },
+];
+
+const refusals = [
+  { title: "Charging the wrong project", text: "If a request names Project Beta and Beta cannot pay, it is refused. Asgard never moves the cost to another project to make it fit." },
+  { title: "Dipping into payroll", text: "Payroll is its own budget with its own allowed expenses. A supplier invoice cannot use it, however urgent it is." },
+  { title: "Promising the same money twice", text: "When two people ask for the last 3,000 at the same moment, one request gets the hold and the other is refused." },
+  { title: "Paying without approval", text: "Each organization has one approver, its financial manager, who signs in with their own Stellar wallet." },
+];
+
+const proof = [
+  { title: "The contract that holds the funds", text: "It keeps its own copy of every budget limit and refuses payments that break one.", href: `${explorer}/contract/CAUQQZVVBKH5S3T7TMMDUZLAGZGMCTX7MKNBOAWONDR6M42MHQJ5ZBNR` },
+  { title: "Money held when a payment was requested", text: "Set aside before anyone approved it.", href: `${explorer}/tx/9d10802daa642d0e7cf8c178b4bb1e56c2605d7e1a14713b247fb804ccdcf7e2` },
+  { title: "The same payment, sent after approval", text: "Paid from the hold to the contractor.", href: `${explorer}/tx/7a8352d008edd5e17ebda131d6305d6395a24ac13f97e96c0e67fc109db19aed` },
 ];
 
 export default function HomePage() {
   return (
-    <div className="landing">
-      <header className="landing-nav">
-        <Link href="/" className="landing-brand" aria-label="Asgard home">
-          <AsgardMark size={42} />
-          <span>
-            <strong>Asgard</strong>
-            <small>Treasury made simple</small>
-          </span>
+    <div className="lp">
+      <header className="lp-nav">
+        <Link href="/" className="lp-brand" aria-label="Asgard home">
+          <AsgardMark size={40} />
+          <strong>Asgard</strong>
         </Link>
-        <div className="landing-nav-actions">
-          <Link href="/dashboard" className="btn btn-ghost landing-open-link">Open workspace</Link>
-          <WalletControl compact />
-        </div>
+        <nav aria-label="On this page">
+          <a href="#how-it-works">How it works</a>
+          <a href="#refuses">What it stops</a>
+          <a href="#proof">Proof</a>
+        </nav>
+        <WalletControl compact />
       </header>
 
       <main>
-        <section className="landing-hero">
-          <div className="landing-hero-copy">
-            <div className="eyebrow">Simple money control for Stellar</div>
-            <h1>Keep your team&apos;s spending clear and safe.</h1>
-            <p className="landing-lead">
-              Asgard helps you set budgets, check payments, and see where money goes. It runs on Stellar,
-              but you do not need to know how crypto works to use it.
+        <section className="lp-hero">
+          <div>
+            <h1>Every payment. The right budget. The right approval.</h1>
+            <p className="lp-lead">
+              Asgard is for small teams that pay people in stablecoins. It works out which budget should cover
+              each payment, holds the money so it cannot be promised twice, and pays on Stellar once your
+              financial manager approves.
             </p>
-            <div className="landing-actions">
+            <div className="lp-actions">
               <Link href="/dashboard" className="btn btn-primary btn-large">
-                Open workspace <ArrowRight size={17} aria-hidden="true" />
+                Open the live demo <ArrowRight size={17} aria-hidden="true" />
               </Link>
               <a href="#how-it-works" className="btn btn-secondary btn-large">See how it works</a>
             </div>
-            <p className="landing-note">
-              <ShieldCheck size={15} aria-hidden="true" />
-              Asgard never asks for your secret key. You only share your public wallet address.
-            </p>
+            <p className="lp-small">Look around without signing in. The demo runs on Stellar&apos;s test network, so no real money is involved.</p>
           </div>
 
-          <div className="landing-hero-art" aria-hidden="true">
-            <RidgeArt className="landing-ridge" />
-            <div className="landing-art-inner">
-              <span className="landing-art-mark"><AsgardMark size={72} /></span>
-              <div className="landing-art-labels">
-                <span><Wallet size={15} /> Budgets</span>
-                <span><FileText size={15} /> Payments</span>
-                <span><ShieldCheck size={15} /> Approvals</span>
-                <span><BarChart3 size={15} /> Reports</span>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <section className="landing-section" id="how-it-works">
-          <div className="landing-section-head">
-            <div className="eyebrow eyebrow-mint">How it works</div>
-            <h2>Three simple steps</h2>
-            <p>If you can use online banking, you can use Asgard.</p>
-          </div>
-          <div className="landing-steps">
-            {steps.map((step) => (
-              <article className="panel landing-card" key={step.number}>
-                <span className="landing-step">{step.number}</span>
-                <h3>{step.title}</h3>
-                <p>{step.text}</p>
-              </article>
-            ))}
-          </div>
-        </section>
-
-        <section className="landing-section landing-split">
-          <div>
-            <div className="eyebrow eyebrow-mint">What you can do</div>
-            <h2>Everything in one easy place</h2>
-            <p className="landing-lead">
-              No long menus and no confusing charts. Each page does one clear job and uses plain English.
-            </p>
-            <ul className="landing-list">
-              <li><CheckCircle2 size={16} aria-hidden="true" /> See how much is left in each budget.</li>
-              <li><CheckCircle2 size={16} aria-hidden="true" /> Ask for a payment and get an instant rule check.</li>
-              <li><CheckCircle2 size={16} aria-hidden="true" /> Approve payments and keep a full history.</li>
-              <li><CheckCircle2 size={16} aria-hidden="true" /> Download simple reports when you need them.</li>
+          <figure className="lp-example">
+            <figcaption>Example request</figcaption>
+            <p className="lp-request">Pay Dev Freelance <strong>2,000 USDC</strong> for Project Alpha website development</p>
+            <ul>
+              {considered.map((item) => (
+                <li key={item.name} className={item.chosen ? "chosen" : undefined}>
+                  <span className="lp-verdict">{item.chosen ? <Check size={16} aria-label="Chosen" /> : <X size={16} aria-label="Not used" />}</span>
+                  <span><strong>{item.name}</strong><small>{item.reason}</small></span>
+                  <span className="lp-amount">{item.amount}</span>
+                </li>
+              ))}
             </ul>
-          </div>
-          <div className="panel panel-pad landing-shortcuts">
-            {shortcuts.map(({ href, label, text, icon: Icon }) => (
-              <Link href={href} className="landing-shortcut" key={href}>
-                <span className="landing-shortcut-icon"><Icon size={19} aria-hidden="true" /></span>
-                <span>
-                  <strong>{label}</strong>
-                  <small>{text}</small>
-                </span>
-                <ArrowRight size={16} aria-hidden="true" />
-              </Link>
+            <p className="lp-held"><LockKeyhole size={16} aria-hidden="true" /> 2,000 USDC held from Project Alpha, waiting for approval</p>
+          </figure>
+        </section>
+
+        <section className="lp-section">
+          <h2>A wallet with 9,000 USDC rarely has 9,000 to spend</h2>
+          <p className="lp-lead">
+            Some of it is payroll. Some belongs to a client. Some was promised yesterday. A wallet shows one number,
+            and the spreadsheet that explains it cannot stop a payment. Asgard keeps each part separate.
+          </p>
+          <ul className="lp-balance" aria-label="Example of how a 9,000 USDC balance divides up">
+            {balance.map((part) => (
+              <li key={part.label} className={part.tone} style={{ flexGrow: part.share }}>
+                <strong>{part.amount}</strong><span>{part.label}</span>
+              </li>
             ))}
+          </ul>
+        </section>
+
+        <section className="lp-section" id="how-it-works">
+          <h2>From request to payment</h2>
+          <ol className="lp-steps">
+            {steps.map((step) => <li key={step.title}><h3>{step.title}</h3><p>{step.text}</p></li>)}
+          </ol>
+        </section>
+
+        <section className="lp-section" id="refuses">
+          <h2>What Asgard will not let happen</h2>
+          <div className="lp-refusals">
+            {refusals.map((item) => <div key={item.title}><h3>{item.title}</h3><p>{item.text}</p></div>)}
           </div>
+        </section>
+
+        <section className="lp-section lp-proof" id="proof">
+          <div>
+            <h2>Check it yourself on Stellar</h2>
+            <p className="lp-lead">These links open a public Stellar explorer, outside Asgard. They show our contract and one complete test payment.</p>
+          </div>
+          <ul>
+            {proof.map((item) => (
+              <li key={item.href}>
+                <a href={item.href} target="_blank" rel="noreferrer">
+                  <span><strong>{item.title}</strong><small>{item.text}</small></span>
+                  <ArrowUpRight size={18} aria-hidden="true" />
+                </a>
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        <section className="lp-section lp-close">
+          <h2>Try it with a test wallet</h2>
+          <p className="lp-lead">
+            Connect a Stellar wallet set to Testnet and request a payment. You join as a requester, and signing in never
+            moves money or asks for your secret key.
+          </p>
+          <Link href="/payments" className="btn btn-primary btn-large">Request a payment <ArrowRight size={17} aria-hidden="true" /></Link>
         </section>
       </main>
 
-      <footer className="landing-footer">
-        <span>Asgard · Built on Stellar</span>
-        <span>Simple tools for careful spending.</span>
+      <footer className="lp-footer">
+        <span>Asgard is an early version on Stellar Testnet. The contract has not been audited, so do not use it with real money.</span>
+        <a href={repository} target="_blank" rel="noreferrer">Source code</a>
       </footer>
     </div>
   );

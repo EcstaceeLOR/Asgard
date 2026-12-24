@@ -54,7 +54,7 @@ export function Brand({ compact = false }: { compact?: boolean }) {
       <AsgardMark size={compact ? 32 : 43} />
       <div className="brand-copy">
         <strong>Asgard</strong>
-        <span>Treasury made simple</span>
+        <span>Smart fund allocation</span>
       </div>
     </div>
   );

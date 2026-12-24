@@ -3,8 +3,8 @@ import { WorkspaceProvider } from "../lib/workspace";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Asgard · Treasury made simple",
-  description: "Simple money control for Stellar. Set budgets, check payments, approve with care, and see where money goes.",
+  title: "Asgard · The right budget for every payment",
+  description: "Asgard picks the right budget for each stablecoin payment, holds the money on Stellar, and pays once your financial manager approves.",
   applicationName: "Asgard",
   icons: {
     icon: "/icon.png",
