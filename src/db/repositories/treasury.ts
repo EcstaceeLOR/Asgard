@@ -3,9 +3,25 @@ import { ApiError } from "../../api/errors.js";
 import type { Allocation, Asset, Treasury } from "../../domain/types.js";
 
 export interface TreasuryOverview {
+  organizationName: string;
   treasury: Treasury;
   asset: Asset;
   allocations: Allocation[];
+}
+
+export interface WorkspaceSession {
+  actorId: string;
+  organizationId: string;
+  organizationName: string;
+  displayName: string;
+  role: string;
+  walletAddress: string;
+  walletName: string | null;
+}
+
+export interface OrganizationSummary {
+  id: string;
+  name: string;
 }
 
 export interface AllocationDetails {
@@ -46,12 +62,15 @@ export interface TreasuryActivity {
 interface TreasuryRow {
   id: string;
   organization_id: string;
+  organization_name: string;
   name: string;
   network: "testnet" | "public";
   stellar_public_key: string | null;
   soroban_contract_id: string | null;
   status: "active" | "paused";
 }
+
+const STELLAR_PUBLIC_KEY = /^G[A-Z2-7]{55}$/;
 
 interface AssetRow {
   id: string;
@@ -122,10 +141,12 @@ export class TreasuryRepository {
 
   async getOverview(): Promise<TreasuryOverview> {
     const treasuryResult = await this.pool.query<TreasuryRow>(`
-      SELECT id, organization_id, name, network, stellar_public_key, soroban_contract_id, status
-      FROM treasury_accounts
-      WHERE status = 'active'
-      ORDER BY created_at ASC
+      SELECT t.id, t.organization_id, o.name AS organization_name, t.name, t.network,
+             t.stellar_public_key, t.soroban_contract_id, t.status
+      FROM treasury_accounts t
+      JOIN organizations o ON o.id = t.organization_id
+      WHERE t.status = 'active'
+      ORDER BY t.created_at ASC
       LIMIT 1
     `);
     const treasuryRow = treasuryResult.rows[0];
@@ -153,10 +174,154 @@ export class TreasuryRepository {
     if (!assetRow) throw new Error("No treasury asset has been configured");
 
     return {
+      organizationName: treasuryRow.organization_name,
       treasury: mapTreasury(treasuryRow),
       asset: mapAsset(assetRow),
       allocations: allocationResult.rows.map(mapAllocation),
     };
+  }
+
+  /**
+   * Resolves a connected Stellar public key to an organization actor. The first wallet
+   * to connect claims the seeded admin user (keeping demo data and approvals coherent);
+   * additional wallets are provisioned as admins in the same organization.
+   */
+  async connectWallet(walletAddress: string, walletName: string | null): Promise<WorkspaceSession> {
+    const normalized = walletAddress.trim().toUpperCase();
+    if (!STELLAR_PUBLIC_KEY.test(normalized)) {
+      throw new ApiError(400, "INVALID_INPUT", "walletAddress must be a Stellar public key");
+    }
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const existing = await client.query<{
+        id: string;
+        organization_id: string;
+        organization_name: string;
+        display_name: string;
+        role: string;
+        wallet_address: string;
+        wallet_name: string | null;
+      }>(`
+        SELECT u.id, u.organization_id, o.name AS organization_name, u.display_name, u.role,
+               u.wallet_address, u.wallet_name
+        FROM users u
+        JOIN organizations o ON o.id = u.organization_id
+        WHERE u.wallet_address = $1
+        LIMIT 1
+      `, [normalized]);
+
+      if (existing.rows[0]) {
+        const row = existing.rows[0];
+        await client.query(
+          "UPDATE users SET wallet_name = COALESCE($2, wallet_name) WHERE id = $1",
+          [row.id, walletName],
+        );
+        await client.query("COMMIT");
+        return {
+          actorId: row.id,
+          organizationId: row.organization_id,
+          organizationName: row.organization_name,
+          displayName: row.display_name,
+          role: row.role,
+          walletAddress: row.wallet_address,
+          walletName: walletName || row.wallet_name,
+        };
+      }
+
+      const organizationResult = await client.query<{ organization_id: string }>(`
+        SELECT t.organization_id
+        FROM treasury_accounts t
+        WHERE t.status = 'active'
+        ORDER BY t.created_at ASC
+        LIMIT 1
+      `);
+      const organizationId = organizationResult.rows[0]?.organization_id;
+      if (!organizationId) throw new ApiError(409, "WORKSPACE_NOT_CONFIGURED", "No active treasury workspace is configured");
+
+      const unclaimedAdmin = await client.query<{
+        id: string;
+        organization_id: string;
+        organization_name: string;
+        display_name: string;
+        role: string;
+      }>(`
+        SELECT u.id, u.organization_id, o.name AS organization_name, u.display_name, u.role
+        FROM users u
+        JOIN organizations o ON o.id = u.organization_id
+        WHERE u.organization_id = $1 AND u.role = 'admin' AND u.wallet_address IS NULL
+        ORDER BY u.created_at ASC
+        LIMIT 1
+      `, [organizationId]);
+
+      let actor: { id: string; organization_id: string; organization_name: string; display_name: string; role: string };
+      if (unclaimedAdmin.rows[0]) {
+        actor = unclaimedAdmin.rows[0];
+        await client.query(
+          "UPDATE users SET wallet_address = $2, wallet_name = $3 WHERE id = $1",
+          [actor.id, normalized, walletName],
+        );
+      } else {
+        const inserted = await client.query<{
+          id: string;
+          organization_id: string;
+          display_name: string;
+          role: string;
+        }>(`
+          INSERT INTO users (organization_id, email, display_name, role, wallet_address, wallet_name)
+          VALUES ($1, $2, 'Admin', 'admin', $3, $4)
+          RETURNING id, organization_id, display_name, role
+        `, [organizationId, `wallet-${normalized.slice(1, 13).toLowerCase()}@asgard.local`, normalized, walletName]);
+        const row = inserted.rows[0];
+        if (!row) throw new ApiError(500, "INTERNAL_ERROR", "Wallet user could not be created");
+        const orgResult = await client.query<{ name: string }>("SELECT name FROM organizations WHERE id = $1", [organizationId]);
+        actor = {
+          id: row.id,
+          organization_id: row.organization_id,
+          organization_name: orgResult.rows[0]?.name || "Treasury workspace",
+          display_name: row.display_name,
+          role: row.role,
+        };
+      }
+      await client.query("COMMIT");
+      return {
+        actorId: actor.id,
+        organizationId: actor.organization_id,
+        organizationName: actor.organization_name,
+        displayName: actor.display_name,
+        role: actor.role,
+        walletAddress: normalized,
+        walletName,
+      };
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  async renameOrganization(actorId: string, name: string): Promise<OrganizationSummary> {
+    const trimmed = name.trim();
+    if (trimmed.length < 2 || trimmed.length > 80) {
+      throw new ApiError(400, "INVALID_INPUT", "name must be between 2 and 80 characters");
+    }
+    const actorResult = await this.pool.query<{ organization_id: string; role: string }>(
+      "SELECT organization_id, role FROM users WHERE id = $1",
+      [actorId],
+    );
+    const actor = actorResult.rows[0];
+    if (!actor) throw new ApiError(401, "UNAUTHENTICATED", "A valid x-user-id actor is required");
+    if (actor.role !== "admin" && actor.role !== "approver") {
+      throw new ApiError(403, "FORBIDDEN", "Only admins and approvers can rename the organization");
+    }
+    const updated = await this.pool.query<{ id: string; name: string }>(
+      "UPDATE organizations SET name = $2 WHERE id = $1 RETURNING id, name",
+      [actor.organization_id, trimmed],
+    );
+    const row = updated.rows[0];
+    if (!row) throw new ApiError(404, "NOT_FOUND", "Organization was not found");
+    return row;
   }
 
   async listAllocations(): Promise<Allocation[]> {

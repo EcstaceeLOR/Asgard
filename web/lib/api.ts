@@ -18,6 +18,8 @@ export interface Allocation {
 }
 
 export interface TreasuryOverview {
+  /** Present on newer API builds. The UI may use this as a default workspace label. */
+  organizationName?: string;
   treasury: {
     id: string;
     organizationId: string;
@@ -83,6 +85,10 @@ export interface ApprovalQueueItem {
   createdAt: string;
   expiresAt: string | null;
   policyResult: unknown;
+  transactionHash?: string | null;
+  approvalDecision?: string | null;
+  approvalReason?: string | null;
+  decidedAt?: string | null;
 }
 
 export interface ReservationRecord {
@@ -117,11 +123,50 @@ export interface AuditRecord {
   occurredAt: string;
 }
 
-const configuredActor = process.env.NEXT_PUBLIC_ASGARD_USER_ID || "";
+export class AsgardApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.name = "AsgardApiError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
+const configuredActor = (process.env.NEXT_PUBLIC_ASGARD_USER_ID || "").trim();
 
 export function currentActorId(): string {
-  if (typeof window !== "undefined") return window.localStorage.getItem("asgard.actorId") || configuredActor;
+  if (typeof window !== "undefined") {
+    const stored = window.localStorage.getItem("asgard.actorId")?.trim();
+    if (stored) return stored;
+  }
   return configuredActor;
+}
+
+export function setStoredActorId(value: string): void {
+  if (typeof window === "undefined") return;
+  const normalized = value.trim();
+  if (normalized) window.localStorage.setItem("asgard.actorId", normalized);
+  else window.localStorage.removeItem("asgard.actorId");
+}
+
+function messageForResponse(message: string, status: number, code: string): string {
+  if (status === 401 && /x-user-id/i.test(message)) {
+    return "Please connect your wallet or add your login code in Settings, then try again.";
+  }
+  if (status === 401 && /x-user-id must be a uuid|valid x-user-id/i.test(message)) {
+    return "Your saved login code is not right. Open Settings and add it again, or connect your wallet.";
+  }
+  if (status === 204) {
+    return "We did not get any data back. Please try again in a moment.";
+  }
+  if (/unexpected end of json input|json\.parse/i.test(message)) {
+    return "We could not read the reply from the server. Please try again.";
+  }
+  if (!message) return `Something went wrong (${status}). Please try again.`;
+  return message;
 }
 
 async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -129,11 +174,47 @@ async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   headers.set("content-type", "application/json");
   const actor = currentActorId();
   if (actor) headers.set("x-user-id", actor);
-  const response = await fetch(path, { ...init, headers, cache: "no-store" });
-  const payload = await response.json() as ApiEnvelope<T> | { error?: { message?: string } };
-  if (!response.ok || !("data" in payload)) {
-    throw new Error("error" in payload && payload.error?.message ? payload.error.message : `Request failed (${response.status})`);
+
+  let response: Response;
+  try {
+    response = await fetch(path, { ...init, headers, cache: "no-store" });
+  } catch (reason) {
+    if ((reason as { name?: string })?.name === "AbortError") throw reason;
+    throw new AsgardApiError(0, "NETWORK_ERROR", "We could not connect to the server. Check your internet and try again.");
   }
+
+  let text = "";
+  try {
+    text = await response.text();
+  } catch {
+    throw new AsgardApiError(response.status, "READ_ERROR", "The connection was interrupted. Please try again.");
+  }
+
+  let payload: (ApiEnvelope<T> & { error?: { code?: string; message?: string } }) | null = null;
+  if (text.trim()) {
+    try {
+      payload = JSON.parse(text) as ApiEnvelope<T> & { error?: { code?: string; message?: string } };
+    } catch {
+      if (!response.ok) {
+        throw new AsgardApiError(response.status, "BAD_RESPONSE", "We could not read the reply from the server. Please try again.");
+      }
+      throw new AsgardApiError(response.status, "BAD_RESPONSE", "We could not read the reply from the server. Please try again.");
+    }
+  }
+
+  if (!response.ok || !payload || !("data" in payload)) {
+    const rawMessage = payload?.error?.message || "";
+    const code = payload?.error?.code || (response.status === 204 ? "EMPTY_RESPONSE" : `HTTP_${response.status}`);
+    const fallback = response.status === 204 || !text.trim()
+      ? "We did not get any data back. Please try again in a moment."
+      : `Something went wrong (${response.status}). Please try again.`;
+    throw new AsgardApiError(
+      response.status,
+      code,
+      messageForResponse(rawMessage, response.status, code) || fallback,
+    );
+  }
+
   return payload.data;
 }
 
@@ -145,11 +226,35 @@ export async function apiPost<T>(path: string, body: unknown): Promise<T> {
   return apiRequest<T>(path, { method: "POST", body: JSON.stringify(body) });
 }
 
-export function asBigInt(value: string | number | bigint): bigint {
-  return typeof value === "bigint" ? value : BigInt(value);
+export async function apiPatch<T>(path: string, body: unknown): Promise<T> {
+  return apiRequest<T>(path, { method: "PATCH", body: JSON.stringify(body) });
 }
 
-export function formatMoney(value: string | number | bigint, decimals: number, code: string): string {
+export function getErrorMessage(reason: unknown, fallback = "Something went wrong"): string {
+  if (reason instanceof Error && reason.message) return reason.message;
+  if (reason && typeof reason === "object" && "message" in reason) {
+    const message = (reason as { message?: unknown }).message;
+    if (typeof message === "string" && message.trim()) return message;
+  }
+  if (typeof reason === "string" && reason.trim()) return reason;
+  return fallback;
+}
+
+export function asBigInt(value: string | number | bigint): bigint {
+  if (typeof value === "bigint") return value;
+  try {
+    return BigInt(value ?? 0);
+  } catch {
+    return 0n;
+  }
+}
+
+export function allocationAvailable(item: Pick<Allocation, "limitAmount" | "reservedAmount" | "spentAmount" | "protectedReserveFloor">): bigint {
+  const available = asBigInt(item.limitAmount) - asBigInt(item.reservedAmount) - asBigInt(item.spentAmount) - asBigInt(item.protectedReserveFloor);
+  return available > 0n ? available : 0n;
+}
+
+export function formatNumber(value: string | number | bigint, decimals: number): string {
   const amount = asBigInt(value);
   const negative = amount < 0n;
   const absolute = negative ? -amount : amount;
@@ -158,11 +263,44 @@ export function formatMoney(value: string | number | bigint, decimals: number, c
   const fraction = absolute % base;
   const fractionText = fraction.toString().padStart(decimals, "0").replace(/0+$/, "");
   const formattedWhole = whole.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-  return `${negative ? "-" : ""}${formattedWhole}${fractionText ? `.${fractionText}` : ""} ${code}`;
+  return `${negative ? "-" : ""}${formattedWhole}${fractionText ? `.${fractionText}` : ""}`;
+}
+
+export function formatMoney(value: string | number | bigint, decimals: number, code: string): string {
+  return `${formatNumber(value, decimals)} ${code}`;
+}
+
+export function formatMoneyParts(value: string | number | bigint, decimals: number, code: string): { value: string; code: string } {
+  return { value: formatNumber(value, decimals), code };
+}
+
+export function formatCompact(value: string | number | bigint, decimals: number): string {
+  const amount = asBigInt(value);
+  const negative = amount < 0n;
+  const absolute = negative ? -amount : amount;
+  const unit = 10n ** BigInt(decimals);
+  const whole = Number(absolute / unit);
+  if (whole >= 1_000_000) return `${negative ? "-" : ""}${Math.round(whole / 1_000_000)}M`;
+  if (whole >= 1_000) return `${negative ? "-" : ""}${Math.round(whole / 1_000)}K`;
+  return `${negative ? "-" : ""}${whole}`;
 }
 
 export function formatDate(value: string): string {
-  return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" }).format(new Date(value));
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" }).format(date);
+}
+
+export function formatDateTime(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(date);
 }
 
 export function parseMoneyInput(value: string, decimals: number): string {
@@ -170,5 +308,33 @@ export function parseMoneyInput(value: string, decimals: number): string {
   if (!/^\d+(\.\d+)?$/.test(normalized)) throw new Error("Amount must be a positive decimal number");
   const [whole, fraction = ""] = normalized.split(".");
   if (fraction.length > decimals) throw new Error(`Amount supports up to ${decimals} decimal places`);
-  return (BigInt(whole) * 10n ** BigInt(decimals) + BigInt(fraction.padEnd(decimals, "0") || "0")).toString();
+  const result = BigInt(whole) * 10n ** BigInt(decimals) + BigInt((fraction + "0".repeat(decimals)).slice(0, decimals) || "0");
+  if (result <= 0n) throw new Error("Amount must be greater than zero");
+  return result.toString();
+}
+
+export function shortAddress(address: string, leading = 6, trailing = 5): string {
+  if (address.length <= leading + trailing + 1) return address;
+  return `${address.slice(0, leading)}…${address.slice(-trailing)}`;
+}
+
+export function shortHash(hash: string): string {
+  if (hash.length <= 14) return hash;
+  return `${hash.slice(0, 8)}…${hash.slice(-6)}`;
+}
+
+export function networkLabel(network?: string): string {
+  const normalized = (network || "").toLowerCase();
+  if (normalized === "public" || normalized === "mainnet") return "Main network";
+  if (normalized === "testnet") return "Test network";
+  return humanize(network || "network");
+}
+
+export function humanize(value: string): string {
+  return value.replaceAll("_", " ").replaceAll("-", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+export function stellarExplorerUrl(network: "testnet" | "public", kind: "tx" | "account" | "contract", value: string): string {
+  const base = network === "public" ? "https://stellar.expert/explorer/public" : "https://stellar.expert/explorer/testnet";
+  return `${base}/${kind}/${value}`;
 }

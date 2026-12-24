@@ -38,7 +38,7 @@ async function seed(): Promise<void> {
     await client.query(`
       INSERT INTO organizations (id, name, slug)
       VALUES ($1, $2, $3)
-      ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name, updated_at = now()
+      ON CONFLICT (slug) DO UPDATE SET updated_at = now()
     `, [ids.organization, "NovaWorks Ltd.", "novaworks"]);
 
     await client.query(`
@@ -116,9 +116,9 @@ async function seed(): Promise<void> {
         id, treasury_id, allocation_key, name, description, limit_amount,
         protected_reserve_floor, reserved_amount, spent_amount, status, soroban_allocation_id
       ) VALUES
-        ($1, $4, 'alpha', 'Project Alpha', 'Arcadia Corp development budget', $5, 0, $6, $7, 'active', 1),
-        ($2, $4, 'beta', 'Project Beta', 'Lumos Labs project budget', $8, 0, $9, $10, 'active', 2),
-        ($3, $4, 'payroll', 'Payroll Reserve', 'Monthly salaries and benefits', $11, $11, 0, 0, 'active', 3)
+        ($1, $4, 'alpha', 'Project Alpha', 'Arcadia Corp development budget', $5, 0, 0, 0, 'active', 1),
+        ($2, $4, 'beta', 'Project Beta', 'Lumos Labs project budget', $6, 0, 0, 0, 'active', 2),
+        ($3, $4, 'payroll', 'Payroll Reserve', 'Monthly salaries and benefits', $7, $7, 0, 0, 'active', 3)
       ON CONFLICT (treasury_id, allocation_key) DO UPDATE SET
         name = EXCLUDED.name,
         description = EXCLUDED.description,
@@ -129,11 +129,7 @@ async function seed(): Promise<void> {
       ids.payroll,
       ids.treasury,
       amount(20_000n),
-      amount(3_500n),
-      amount(4_000n),
       amount(15_000n),
-      amount(2_000n),
-      amount(8_800n),
       amount(12_000n),
     ]);
 
@@ -159,8 +155,11 @@ async function seed(): Promise<void> {
         ($1, 1, $4, true, true),
         ($2, 1, $5, true, true),
         ($3, 1, $6, true, true)
-      ON CONFLICT (allocation_id, version) DO NOTHING
-    `, [ids.alpha, ids.beta, ids.payroll, amount(5_000n), amount(5_000n), amount(12_000n)]);
+        ON CONFLICT (allocation_id, version) DO UPDATE SET
+          max_single_payment_amount = EXCLUDED.max_single_payment_amount,
+          requires_approval = EXCLUDED.requires_approval,
+          enforce_reserve_floor = EXCLUDED.enforce_reserve_floor
+    `, [ids.alpha, ids.beta, ids.payroll, amount(5_000n), amount(5_000n), amount(0n)]);
 
     await client.query(`
       INSERT INTO audit_events (organization_id, entity_type, entity_id, event_type, source, payload)

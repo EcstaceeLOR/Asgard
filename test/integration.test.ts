@@ -217,7 +217,7 @@ test("policy failures explain unauthorized budgets, reserve floors, and insuffic
     { suffix: "unauthorized-budget", overrides: { categoryKey: "payroll" }, check: "category_allocation_match" },
     { suffix: "payroll-vendor", overrides: { allocationId: ids.payroll, categoryKey: "development" }, check: "category_allocation_match" },
     { suffix: "protected-floor", overrides: { allocationId: ids.payroll, categoryKey: "payroll", amount: amount(1) }, check: "available_funds" },
-    { suffix: "insufficient-capacity", overrides: { allocationId: ids.beta, categoryKey: "development", amount: amount(4_201) }, check: "available_funds" },
+    { suffix: "insufficient-capacity", overrides: { allocationId: ids.beta, categoryKey: "development", amount: amount(15_001) }, check: "available_funds" },
   ];
   for (const scenario of scenarios) {
     const key = `issue8-${scenario.suffix}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -247,11 +247,10 @@ test("release endpoint refuses to fake a reservation release without a configure
   });
   const paymentId = success(created).paymentRequest.id;
   createdPaymentIds.push(paymentId);
-  const reservation = await pool.query<{ id: string }>(`
-    INSERT INTO reservations (payment_request_id, allocation_id, amount, status, soroban_reservation_id, expires_at)
-    VALUES ($1, $2, $3, 'reserved', $4, now() + interval '1 hour')
-    RETURNING id
-  `, [paymentId, ids.alpha, amount(100), `test-reservation-${paymentId}`]);
+  const reservation = await pool.query<{ id: string }>(
+    "UPDATE reservations SET soroban_reservation_id = $2 WHERE payment_request_id = $1 RETURNING id",
+    [paymentId, `test-reservation-${paymentId}`],
+  );
   const reservationId = reservation.rows[0]?.id;
   assert.ok(reservationId);
   const release = await api<unknown>(`/api/v1/reservations/${reservationId}/cancel`, {
@@ -262,6 +261,141 @@ test("release endpoint refuses to fake a reservation release without a configure
   failure(release, 503, "STELLAR_NOT_CONFIGURED");
   const persisted = await pool.query<{ status: string }>("SELECT status FROM reservations WHERE id = $1", [reservationId]);
   assert.equal(persisted.rows[0]?.status, "reserved");
+});
+
+async function balances(allocationId: string): Promise<{ reserved: bigint; spent: bigint }> {
+  assert.ok(pool);
+  const result = await pool.query<{ reserved: string; spent: string }>(
+    "SELECT reserved_amount::text AS reserved, spent_amount::text AS spent FROM allocations WHERE id = $1",
+    [allocationId],
+  );
+  return { reserved: BigInt(result.rows[0]?.reserved ?? -1), spent: BigInt(result.rows[0]?.spent ?? -1) };
+}
+
+interface Created { paymentRequest: { id: string; status: string; allocationId: string | null }; evaluation: { outcome: string; selection?: { reason: string; considered: unknown[] } } }
+
+async function submit(label: string, overrides: Record<string, unknown> = {}): Promise<Created> {
+  const key = `${label}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const created = await api<Created>("/api/v1/payment-requests", { actor: ids.requester, method: "POST", body: requestBody(key, overrides) });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const data = success(created);
+  createdPaymentIds.push(data.paymentRequest.id);
+  return data;
+}
+
+test("simultaneous requests cannot commit more than a budget has available", { skip: !enabled }, async () => {
+  assert.ok(pool);
+  const before = await balances(ids.beta);
+  await pool.query("UPDATE allocations SET limit_amount = reserved_amount + spent_amount + $2 WHERE id = $1", [ids.beta, amount(1_000)]);
+  try {
+    const results = await Promise.all([1, 2, 3, 4].map((n) => submit(`conflict-${n}`, { allocationId: ids.beta, amount: amount(600) })));
+    assert.equal(results.filter((item) => item.evaluation.outcome === "pass").length, 1);
+    assert.equal(results.filter((item) => item.paymentRequest.status === "rejected").length, 3);
+    assert.equal((await balances(ids.beta)).reserved - before.reserved, BigInt(amount(600)));
+    const winner = results.find((item) => item.evaluation.outcome === "pass");
+    assert.ok(winner);
+
+    const rejected = await api<unknown>(`/api/v1/payment-requests/${winner.paymentRequest.id}/approval`, {
+      actor: ids.approver, method: "POST",
+      body: { idempotencyKey: `${winner.paymentRequest.id}-reject`, decision: "rejected", reason: "Not needed" },
+    });
+    assert.equal(rejected.status, 201, JSON.stringify(rejected.body));
+    assert.equal((await balances(ids.beta)).reserved, before.reserved);
+  } finally {
+    await pool.query("UPDATE allocations SET limit_amount = $2 WHERE id = $1", [ids.beta, amount(15_000)]);
+  }
+});
+
+test("Asgard picks the budget, and never replaces one the requester named", { skip: !enabled }, async () => {
+  const named = await submit("engine-named", { allocationId: null, purpose: "Contractor for Project Beta" });
+  assert.equal(named.paymentRequest.allocationId, ids.beta);
+  assert.equal(named.evaluation.outcome, "pass");
+  assert.equal(named.evaluation.selection?.considered.length, 3);
+
+  const tooLarge = await submit("engine-refused", { allocationId: null, purpose: "Contractor for Project Beta", amount: amount(15_001) });
+  assert.equal(tooLarge.paymentRequest.allocationId, ids.beta);
+  assert.equal(tooLarge.paymentRequest.status, "rejected");
+});
+
+test("cancelling a hold returns the money, and a settled hold becomes spending", { skip: !enabled }, async () => {
+  assert.ok(pool);
+  const before = await balances(ids.alpha);
+  const cancelled = await submit("hold-cancel");
+  const hold = await pool.query<{ id: string }>("SELECT id FROM reservations WHERE payment_request_id = $1", [cancelled.paymentRequest.id]);
+  const release = await api<unknown>(`/api/v1/reservations/${hold.rows[0]?.id}/cancel`, { actor: ids.requester, method: "POST", body: {} });
+  assert.equal(release.status, 200, JSON.stringify(release.body));
+  assert.deepEqual(await balances(ids.alpha), before);
+  const status = await pool.query<{ status: string }>("SELECT status FROM payment_requests WHERE id = $1", [cancelled.paymentRequest.id]);
+  assert.equal(status.rows[0]?.status, "cancelled");
+
+  const settled = await submit("hold-settle");
+  await pool.query("UPDATE reservations SET status = 'consumed' WHERE payment_request_id = $1", [settled.paymentRequest.id]);
+  const after = await balances(ids.alpha);
+  assert.equal(after.reserved, before.reserved);
+  assert.equal(after.spent - before.spent, BigInt(amount(100)));
+});
+
+test("wallet connection maps a Stellar account to a workspace actor and organization renames are authorized", { skip: !enabled }, async () => {
+  assert.ok(pool);
+  const walletAddress = `G${"A".repeat(55)}`;
+  const original = await pool.query<{ name: string }>("SELECT name FROM organizations WHERE id = $1", [ids.organization]);
+  const originalName = original.rows[0]?.name;
+  assert.ok(originalName);
+
+  try {
+    const invalid = await api<unknown>("/api/v1/workspace/connect", {
+      method: "POST",
+      body: { walletAddress: "not-a-stellar-key", walletName: "Varial" },
+    });
+    failure(invalid, 400, "INVALID_INPUT");
+
+    const connected = await api<{ actorId: string; organizationId: string; walletAddress: string; walletName: string | null; role: string }>("/api/v1/workspace/connect", {
+      method: "POST",
+      body: { walletAddress, walletName: "Varial" },
+    });
+    assert.equal(connected.status, 200, JSON.stringify(connected.body));
+    const session = success(connected);
+    assert.equal(session.organizationId, ids.organization);
+    assert.equal(session.walletAddress, walletAddress);
+    assert.equal(session.walletName, "Varial");
+    assert.equal(session.role, "admin");
+
+    const replay = await api<{ actorId: string }>("/api/v1/workspace/connect", {
+      method: "POST",
+      body: { walletAddress, walletName: "Varial" },
+    });
+    assert.equal(replay.status, 200);
+    assert.equal(success(replay).actorId, session.actorId);
+
+    const overview = await api<{ organizationName: string }>("/api/v1/treasury");
+    assert.equal(overview.status, 200);
+    assert.equal(success(overview).organizationName, originalName);
+
+    const renamed = await api<{ organization: { id: string; name: string } }>("/api/v1/organization", {
+      actor: session.actorId,
+      method: "PATCH",
+      body: { name: "Integration Workspace" },
+    });
+    assert.equal(renamed.status, 200, JSON.stringify(renamed.body));
+    assert.equal(success(renamed).organization.name, "Integration Workspace");
+
+    const forbidden = await api<unknown>("/api/v1/organization", {
+      actor: ids.requester,
+      method: "PATCH",
+      body: { name: "Unauthorized Rename" },
+    });
+    failure(forbidden, 403, "FORBIDDEN");
+
+    const tooShort = await api<unknown>("/api/v1/organization", {
+      actor: session.actorId,
+      method: "PATCH",
+      body: { name: "x" },
+    });
+    failure(tooShort, 400, "INVALID_INPUT");
+  } finally {
+    await pool.query("UPDATE organizations SET name = $2 WHERE id = $1", [ids.organization, originalName]);
+    await pool.query("UPDATE users SET wallet_address = NULL, wallet_name = NULL WHERE wallet_address = $1", [walletAddress]);
+  }
 });
 
 test("live Stellar smoke flow is opt-in and requires explicit signer and contract configuration", { skip: !enabled || process.env.ASGARD_LIVE_STELLAR !== "1" }, async () => {

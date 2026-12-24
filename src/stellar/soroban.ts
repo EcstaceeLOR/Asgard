@@ -38,6 +38,7 @@ export class SorobanContractAdapter implements SorobanSettlementAdapter {
   private readonly signer: Keypair;
   private readonly networkPassphrase: string;
   private readonly explorerBaseUrl: string;
+  private queue: Promise<unknown> = Promise.resolve();
 
   constructor(
     private readonly rpc: RpcServer,
@@ -103,7 +104,14 @@ export class SorobanContractAdapter implements SorobanSettlementAdapter {
     ]);
   }
 
-  private async invoke(method: string, args: ReturnType<typeof nativeToScVal>[]): Promise<StellarTransactionEvidence> {
+  /** One signer means one sequence number, so transactions are sent strictly in turn. */
+  private invoke(method: string, args: ReturnType<typeof nativeToScVal>[]): Promise<StellarTransactionEvidence> {
+    const run = this.queue.then(() => this.submit(method, args));
+    this.queue = run.catch(() => undefined);
+    return run;
+  }
+
+  private async submit(method: string, args: ReturnType<typeof nativeToScVal>[]): Promise<StellarTransactionEvidence> {
     try {
       const account = await this.rpc.getAccount(this.signer.publicKey());
       const raw = new TransactionBuilder(account, {

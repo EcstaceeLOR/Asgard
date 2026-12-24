@@ -196,7 +196,7 @@ export class WorkflowService {
           r.display_name AS recipient_name, ast.code AS asset_code, ast.decimals AS asset_decimals,
           res.soroban_reservation_id, res.reserved_at,
           res.expires_at, res.released_at, res.release_reason,
-          s.stellar_transaction_hash AS transaction_hash
+          COALESCE(s.stellar_transaction_hash, res.transaction_hash) AS transaction_hash
         FROM reservations res
         JOIN payment_requests p ON p.id = res.payment_request_id
         JOIN treasury_accounts t ON t.id = p.treasury_id
@@ -236,6 +236,7 @@ export class WorkflowService {
       if (action === "cancel" && actor.role !== "admin" && context.requested_by !== actor.id) throw new ApiError(403, "FORBIDDEN", "Only the requester or an admin can cancel this reservation");
       if (action === "expire" && actor.role !== "admin") throw new ApiError(403, "FORBIDDEN", "Only an admin can expire a reservation");
       if (context.status !== "reserved") throw new ApiError(409, "INVALID_STATE", `Reservation is ${context.status}, not reserved`);
+      if (action === "cancel" && context.payment_status === "settling") throw new ApiError(409, "INVALID_STATE", "This payment is already being sent");
       if (action === "expire" && (!context.expires_at || context.expires_at.getTime() > Date.now())) throw new ApiError(409, "NOT_EXPIRED", "Reservation has not reached its expiry time");
       await client.query("COMMIT");
     } catch (error) {
@@ -245,8 +246,9 @@ export class WorkflowService {
       client.release();
     }
 
+    // A hold that never reached Soroban only exists here, so there is nothing to release on-chain.
+    if (!context.soroban_reservation_id) return this.persistRelease(actorId, context, action, null);
     if (!this.adapter) throw new ApiError(503, "STELLAR_NOT_CONFIGURED", "STELLAR_SIGNER_SECRET is required before a reservation can be released");
-    if (!context.soroban_reservation_id) throw new ApiError(409, "SOROBAN_MAPPING_MISSING", "The reservation has no Soroban reservation identifier");
     const requestBytes = requestIdBytes(context.payment_id);
     const evidence = action === "cancel"
       ? await this.adapter.cancel(requestBytes)
@@ -288,7 +290,7 @@ export class WorkflowService {
     }
   }
 
-  private async persistRelease(actorId: string, context: ReservationContext, action: "cancel" | "expire", evidence: StellarTransactionEvidence): Promise<ReservationRecord> {
+  private async persistRelease(actorId: string, context: ReservationContext, action: "cancel" | "expire", evidence: StellarTransactionEvidence | null): Promise<ReservationRecord> {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
@@ -300,11 +302,11 @@ export class WorkflowService {
         SET status = $2, released_at = now(), release_reason = $3
         WHERE id = $1 AND status = 'reserved'
       `, [context.id, status, reason]);
-      await client.query("UPDATE payment_requests SET status = $2 WHERE id = $1 AND status IN ('reserved', 'settling')", [context.payment_request_id, paymentStatus]);
+      await client.query("UPDATE payment_requests SET status = $2 WHERE id = $1 AND status IN ('pending_approval', 'approved', 'reserved', 'settling')", [context.payment_request_id, paymentStatus]);
       await client.query(`
         INSERT INTO audit_events (organization_id, entity_type, entity_id, event_type, actor_user_id, source, payload)
-        VALUES ($1, 'reservation', $2, $3, $4, 'stellar', $5::jsonb)
-      `, [context.organization_id, context.id, `reservation_${action}`, actorId, JSON.stringify({ transactionHash: evidence.transactionHash, explorerUrl: evidence.explorerUrl })]);
+        VALUES ($1, 'reservation', $2, $3, $4, $6::audit_source, $5::jsonb)
+      `, [context.organization_id, context.id, `reservation_${action}`, actorId, JSON.stringify({ transactionHash: evidence?.transactionHash ?? null, explorerUrl: evidence?.explorerUrl ?? null }), evidence ? "stellar" : "api"]);
       await client.query("COMMIT");
     } catch (error) {
       await client.query("ROLLBACK");

@@ -19,6 +19,9 @@ interface SettlementContextRow {
   amount: string;
   category_key: string;
   expires_at: Date | null;
+  hold_status: string | null;
+  hold_soroban_id: string | null;
+  hold_transaction_hash: string | null;
 }
 
 interface SettlementRow {
@@ -135,6 +138,9 @@ export class SettlementService {
       if (context.payment_status !== "approved") {
         throw new ApiError(409, "INVALID_STATE", `Payment request is ${context.payment_status}, not approved`);
       }
+      if (context.hold_status !== null && context.hold_status !== "reserved") {
+        throw new ApiError(409, "HOLD_RELEASED", "The money held for this payment has already been released");
+      }
       if (!idempotencyKey.trim()) throw new ApiError(400, "INVALID_INPUT", "idempotencyKey is required");
 
       const inserted = await client.query<SettlementRow>(`
@@ -185,9 +191,17 @@ export class SettlementService {
     let stage: "reserve" | "approve" | "settle" = "reserve";
     const expiresAt = context.expires_at ?? new Date(Date.now() + 60 * 60 * 1000);
     try {
+      const alreadyHeld = context.hold_soroban_id !== null && context.hold_transaction_hash !== null;
       if (expiresAt.getTime() <= Date.now()) {
+        if (alreadyHeld) await this.adapter.expire(requestBytes);
         return this.fail(paymentRequestId, settlement.id, "PAYMENT_EXPIRED", "Payment request expiry is in the past", false);
       }
+      if (alreadyHeld) {
+        // The money was held on Soroban when the request was made.
+        reservationEvidence = { transactionHash: context.hold_transaction_hash ?? "", ledger: null, explorerUrl: "", events: [] };
+        reserved = true;
+        await this.linkHold(settlement.id, reservationEvidence.transactionHash);
+      } else {
       reservationEvidence = await this.adapter.reserve({
         requester: this.adapter.signerPublicKey(),
         requestId: requestBytes,
@@ -199,6 +213,7 @@ export class SettlementService {
       });
       reserved = true;
       await this.recordReservation(paymentRequestId, context.allocation_id, BigInt(context.amount), requestBytes, expiresAt, reservationEvidence);
+      }
 
       stage = "approve";
       approvalEvidence = await this.adapter.approve(requestBytes);
@@ -417,12 +432,13 @@ export class SettlementService {
     const client = await this.pool.connect();
     try {
       await client.query(`
-        INSERT INTO reservations (payment_request_id, allocation_id, amount, status, soroban_reservation_id, expires_at)
-        VALUES ($1, $2, $3, 'reserved', $4, $5)
+        INSERT INTO reservations (payment_request_id, allocation_id, amount, status, soroban_reservation_id, expires_at, transaction_hash)
+        VALUES ($1, $2, $3, 'reserved', $4, $5, $6)
         ON CONFLICT (payment_request_id) DO UPDATE SET
           status = 'reserved', soroban_reservation_id = EXCLUDED.soroban_reservation_id,
-          expires_at = EXCLUDED.expires_at, released_at = NULL, release_reason = NULL
-      `, [paymentRequestId, allocationId, amount.toString(), Buffer.from(requestBytes).toString("hex"), expiresAt]);
+          expires_at = EXCLUDED.expires_at, transaction_hash = EXCLUDED.transaction_hash,
+          released_at = NULL, release_reason = NULL
+      `, [paymentRequestId, allocationId, amount.toString(), Buffer.from(requestBytes).toString("hex"), expiresAt, evidence.transactionHash]);
       await client.query(
         "UPDATE settlements SET reservation_transaction_hash = $2, submitted_at = COALESCE(submitted_at, now()), updated_at = now() WHERE payment_request_id = $1",
         [paymentRequestId, evidence.transactionHash],
@@ -430,6 +446,13 @@ export class SettlementService {
     } finally {
       client.release();
     }
+  }
+
+  private async linkHold(settlementId: string, transactionHash: string): Promise<void> {
+    await this.pool.query(
+      "UPDATE settlements SET reservation_transaction_hash = $2, submitted_at = COALESCE(submitted_at, now()), updated_at = now() WHERE id = $1",
+      [settlementId, transactionHash],
+    );
   }
 
   private async updateSettlementEvidence(settlementId: string, input: { approvalTransactionHash: string }): Promise<void> {
@@ -453,11 +476,14 @@ export class SettlementService {
       SELECT p.id AS payment_id, p.request_key, p.status AS payment_status,
         t.id AS treasury_id, t.organization_id, t.soroban_contract_id,
         p.allocation_id, a.soroban_allocation_id, a.allocation_key,
-        r.stellar_address AS recipient_address, p.amount::text, p.category_key, p.expires_at
+        r.stellar_address AS recipient_address, p.amount::text, p.category_key,
+        COALESCE(res.expires_at, p.expires_at) AS expires_at, res.status::text AS hold_status,
+        res.soroban_reservation_id AS hold_soroban_id, res.transaction_hash AS hold_transaction_hash
       FROM payment_requests p
       JOIN treasury_accounts t ON t.id = p.treasury_id
       LEFT JOIN allocations a ON a.id = p.allocation_id
       JOIN recipients r ON r.id = p.recipient_id
+      LEFT JOIN reservations res ON res.payment_request_id = p.id
       WHERE p.id = $1${forUpdate ? " FOR UPDATE OF p" : ""}
     `, [paymentRequestId]);
     const context = result.rows[0];
@@ -497,6 +523,7 @@ export class SettlementService {
   private async writeEvents(client: PoolClient, paymentRequestId: string, evidence: StellarTransactionEvidence[]): Promise<void> {
     const context = await this.getContext(client, paymentRequestId, false);
     for (const item of evidence) {
+      if (item.ledger === null) continue;
       const events = safePayload(item.events);
       await client.query(`
         INSERT INTO soroban_events (treasury_id, contract_id, event_id, event_type, transaction_hash, ledger, payload)

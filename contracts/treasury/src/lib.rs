@@ -369,7 +369,7 @@ impl TreasuryContract {
         max_single_payment: i128,
     ) -> Result<(), Error> {
         Self::require_admin(&env, &caller)?;
-        if max_single_payment <= 0 {
+        if max_single_payment < 0 {
             return Err(Error::InvalidPaymentLimit);
         }
         let allocation = Self::read_allocation(&env, allocation_id)?;
@@ -828,7 +828,7 @@ impl TreasuryContract {
         protected_reserve_floor: i128,
         max_single_payment: i128,
     ) -> Result<(), Error> {
-        if limit <= 0 || max_single_payment <= 0 {
+        if limit <= 0 || max_single_payment < 0 {
             return Err(Error::InvalidAmount);
         }
         if protected_reserve_floor < 0 || protected_reserve_floor > limit {

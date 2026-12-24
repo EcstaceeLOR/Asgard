@@ -139,6 +139,27 @@ export function createApiServer(dependencies: ApiServerDependencies): Server {
         return;
       }
 
+      if (request.method === "POST" && requestUrl.pathname === "/api/v1/workspace/connect") {
+        const body = await readJsonBody(request);
+        const walletAddress = requiredString(body, "walletAddress");
+        const walletNameValue = body.walletName;
+        if (walletNameValue !== undefined && walletNameValue !== null && typeof walletNameValue !== "string") {
+          throw new ApiError(400, "INVALID_INPUT", "walletName must be a string");
+        }
+        const walletName = typeof walletNameValue === "string" && walletNameValue.trim() ? walletNameValue.trim().slice(0, 48) : null;
+        const session = await dependencies.treasuryRepository.connectWallet(walletAddress, walletName);
+        sendJson(response, 200, successResponse(session, requestId), requestId);
+        return;
+      }
+
+      if (request.method === "PATCH" && requestUrl.pathname === "/api/v1/organization") {
+        const body = await readJsonBody(request);
+        const name = requiredString(body, "name");
+        const organization = await dependencies.treasuryRepository.renameOrganization(actorId(request), name);
+        sendJson(response, 200, successResponse({ organization }, requestId), requestId);
+        return;
+      }
+
       if (request.method === "GET" && requestUrl.pathname === "/api/v1/allocations") {
         const allocations = await dependencies.treasuryRepository.listAllocations();
         sendJson(response, 200, successResponse(allocations, requestId), requestId);

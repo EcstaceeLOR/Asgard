@@ -112,6 +112,14 @@ export interface PolicyEvaluation {
   allocationId: UUID | null;
   requiresApproval: boolean | null;
   checks: PolicyCheckResult[];
+  /** Present when Asgard chose the budget instead of the requester. */
+  selection?: AllocationSelection;
+}
+
+export interface AllocationSelection {
+  automatic: true;
+  reason: string;
+  considered: Array<{ allocationId: UUID; name: string; eligible: boolean; reasons: string[] }>;
 }
 
 export interface ApiMeta {

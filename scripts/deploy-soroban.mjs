@@ -176,7 +176,8 @@ async function configureContract(contractId, pool) {
       protected_reserve_floor: BigInt(allocation.protected_reserve_floor),
       max_single_payment: BigInt(allocation.max_single_payment_amount),
     });
-    const allocationId = Number(created.result);
+    const allocationResult = created.result?.unwrap ? created.result.unwrap() : created.result;
+    const allocationId = Number(allocationResult);
     if (!Number.isInteger(allocationId) || allocationId <= 0) throw new Error(`Invalid on-chain allocation ID for ${allocation.allocation_key}`);
     allocationMap.set(allocation.id, allocationId);
     await pool.query("UPDATE allocations SET soroban_allocation_id = $2 WHERE id = $1", [allocation.id, allocationId]);

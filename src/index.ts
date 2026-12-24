@@ -31,7 +31,7 @@ const settlementService = new SettlementService(pool, sorobanAdapter);
 const workflowService = new WorkflowService(pool, sorobanAdapter);
 const server = createApiServer({
   treasuryRepository: new TreasuryRepository(pool),
-  paymentRequestService: new PaymentRequestService(pool),
+  paymentRequestService: new PaymentRequestService(pool, sorobanAdapter),
   settlementService,
   workflowService,
   healthCheck: async () => {

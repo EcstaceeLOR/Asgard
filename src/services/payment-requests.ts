@@ -1,6 +1,9 @@
 import type { Pool, PoolClient } from "pg";
 import { ApiError } from "../api/errors.js";
+import { selectAllocation, type AllocationCandidate } from "../domain/allocation.js";
 import { evaluatePaymentPolicy } from "../domain/policy.js";
+import { requestIdBytes } from "../stellar/soroban.js";
+import { StellarExecutionError, type SorobanSettlementAdapter } from "../stellar/types.js";
 import { canPerformMutation, type MutationAction } from "../domain/roles.js";
 import type {
   Allocation,
@@ -186,10 +189,28 @@ function assertRole(actor: ActorRow, action: MutationAction): void {
   }
 }
 
-export class PaymentRequestService {
-  constructor(private readonly pool: Pool) {}
+const DEFAULT_HOLD_MS = 7 * 24 * 60 * 60 * 1000;
 
+export class PaymentRequestService {
+  constructor(
+    private readonly pool: Pool,
+    private readonly adapter: SorobanSettlementAdapter | null = null,
+  ) {}
+
+  /**
+   * Records a request and, when it passes policy, holds the money immediately so a
+   * second pending request cannot commit the same funds. The hold is then mirrored
+   * on Soroban.
+   */
   async create(actorId: string, input: CreatePaymentRequestInput): Promise<PaymentRequestMutationResult> {
+    const result = await this.createWithHold(actorId, input);
+    if (!result.idempotent && result.evaluation?.outcome === "pass") {
+      await this.reserveOnChain(result.paymentRequest.id);
+    }
+    return result;
+  }
+
+  private async createWithHold(actorId: string, input: CreatePaymentRequestInput): Promise<PaymentRequestMutationResult> {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
@@ -235,11 +256,10 @@ export class PaymentRequestService {
 
       const treasuryAsset = await this.getConfiguredAsset(client, treasury.id);
       const requestedAsset = await this.getAsset(client, normalized.assetId);
-      const allocation = normalized.allocationId === null
-        ? null
-        : await this.getAllocation(client, normalized.allocationId);
       const recipient = await this.getRecipient(client, normalized.recipientId);
       const categoryExists = await this.categoryExists(client, treasury.id, normalized.categoryKey);
+
+      const evaluate = async (allocation: AllocationRow | null): Promise<PolicyEvaluation> => {
       const recipientAllowed = allocation === null || recipient === null
         ? null
         : await this.linkExists(client, "allocation_recipients", "recipient_id", allocation.id, recipient.id);
@@ -248,7 +268,7 @@ export class PaymentRequestService {
         : await this.categoryLinkExists(client, allocation.id, treasury.id, normalized.categoryKey);
       const policy = allocation === null ? null : await this.getLatestPolicy(client, allocation.id);
 
-      const evaluation = evaluatePaymentPolicy({
+      return evaluatePaymentPolicy({
         treasuryId: treasury.id,
         treasuryAssetId: treasuryAsset?.id ?? null,
         requestedAssetId: requestedAsset?.id ?? null,
@@ -272,6 +292,28 @@ export class PaymentRequestService {
         categoryKey: normalized.categoryKey,
         amount: normalized.amount,
       });
+      };
+
+      // Budget rows stay locked until commit, so concurrent requests are evaluated one
+      // at a time and each sees the holds placed before it.
+      let evaluation: PolicyEvaluation;
+      if (normalized.allocationId === null) {
+        const candidates: AllocationCandidate[] = [];
+        for (const row of await this.lockActiveAllocations(client, treasury.id)) {
+          candidates.push({ allocation: toAllocation(row), evaluation: await evaluate(row) });
+        }
+        const chosen = selectAllocation(normalized.purpose, candidates);
+        evaluation = chosen
+          ? { ...chosen.candidate.evaluation, selection: chosen.selection }
+          : await evaluate(null);
+      } else {
+        evaluation = await evaluate(await this.getAllocation(client, normalized.allocationId));
+      }
+      const allocationId = evaluation.allocationId;
+      const expiresAt = normalized.expiresAt ?? new Date(Date.now() + DEFAULT_HOLD_MS);
+      if (expiresAt.getTime() <= Date.now()) {
+        throw new ApiError(400, "INVALID_INPUT", "expiresAt must be in the future");
+      }
 
       const status: PaymentRequestStatus = evaluation.outcome === "fail"
         ? "rejected"
@@ -294,7 +336,7 @@ export class PaymentRequestService {
         normalized.requestKey,
         normalized.idempotencyKey,
         normalized.treasuryId,
-        normalized.allocationId,
+        allocationId,
         normalized.recipientId,
         normalized.assetId,
         actor.id,
@@ -310,6 +352,12 @@ export class PaymentRequestService {
       const insertedRow = inserted.rows[0];
       if (!insertedRow) throw new ApiError(500, "INTERNAL_ERROR", "Payment request was not returned after insertion");
       const paymentRequest = toPaymentRequest(insertedRow);
+      if (evaluation.outcome === "pass" && allocationId !== null) {
+        await client.query(`
+          INSERT INTO reservations (payment_request_id, allocation_id, amount, status, expires_at)
+          VALUES ($1, $2, $3, 'reserved', $4)
+        `, [paymentRequest.id, allocationId, normalized.amount.toString(), expiresAt]);
+      }
       await this.writeAudit(client, actor.organization_id, paymentRequest.id, "payment_request_created", actor.id, {
         status,
         policyOutcome: evaluation.outcome,
@@ -327,6 +375,91 @@ export class PaymentRequestService {
   }
 
   async decide(actorId: string, paymentRequestId: string, input: DecidePaymentRequestInput): Promise<PaymentRequestMutationResult> {
+    const result = await this.recordDecision(actorId, paymentRequestId, input);
+    if (!result.idempotent && input.decision === "rejected") await this.releaseOnChain(paymentRequestId);
+    return result;
+  }
+
+  /** Mirrors the hold on Soroban. If the network is unavailable, settlement reserves later. */
+  private async reserveOnChain(paymentRequestId: string): Promise<void> {
+    if (!this.adapter) return;
+    const context = await this.pool.query<{
+      organization_id: string; soroban_contract_id: string | null; soroban_allocation_id: number | null;
+      stellar_address: string; amount: string; category_key: string; expires_at: Date;
+    }>(`
+      SELECT t.organization_id, t.soroban_contract_id, a.soroban_allocation_id,
+        r.stellar_address, p.amount::text, p.category_key, res.expires_at
+      FROM payment_requests p
+      JOIN reservations res ON res.payment_request_id = p.id AND res.status = 'reserved'
+      JOIN allocations a ON a.id = res.allocation_id
+      JOIN treasury_accounts t ON t.id = p.treasury_id
+      JOIN recipients r ON r.id = p.recipient_id
+      WHERE p.id = $1
+    `, [paymentRequestId]);
+    const row = context.rows[0];
+    if (!row || row.soroban_contract_id === null || row.soroban_allocation_id === null) return;
+
+    const requestBytes = requestIdBytes(paymentRequestId);
+    let transactionHash: string | undefined;
+    let failure: string | null = null;
+    try {
+      const evidence = await this.adapter.reserve({
+        requester: this.adapter.signerPublicKey(),
+        requestId: requestBytes,
+        allocationId: row.soroban_allocation_id,
+        recipient: row.stellar_address,
+        amount: BigInt(row.amount),
+        category: row.category_key,
+        expiresAt: BigInt(Math.floor(row.expires_at.getTime() / 1000)),
+      });
+      transactionHash = evidence.transactionHash;
+    } catch (error) {
+      failure = error instanceof Error ? error.message : String(error);
+      // An unconfirmed transaction may still land, so treat the hold as on-chain.
+      if (error instanceof StellarExecutionError && error.retryable) transactionHash = error.transactionHash;
+    }
+    if (transactionHash) {
+      await this.pool.query(
+        "UPDATE reservations SET soroban_reservation_id = $2, transaction_hash = $3 WHERE payment_request_id = $1",
+        [paymentRequestId, Buffer.from(requestBytes).toString("hex"), transactionHash],
+      );
+    }
+    await this.pool.query(`
+      INSERT INTO audit_events (organization_id, entity_type, entity_id, event_type, source, payload)
+      VALUES ($1, 'payment_request', $2, $3, 'stellar', $4::jsonb)
+    `, [row.organization_id, paymentRequestId,
+      failure === null ? "funds_reserved_on_chain" : "on_chain_reservation_deferred",
+      JSON.stringify({ transactionHash: transactionHash ?? null, message: failure })]);
+  }
+
+  /** Frees the Soroban hold after a rejection. If this fails, the hold lapses at its expiry. */
+  private async releaseOnChain(paymentRequestId: string): Promise<void> {
+    if (!this.adapter) return;
+    const held = await this.pool.query<{ organization_id: string }>(`
+      SELECT t.organization_id
+      FROM reservations res
+      JOIN payment_requests p ON p.id = res.payment_request_id
+      JOIN treasury_accounts t ON t.id = p.treasury_id
+      WHERE res.payment_request_id = $1 AND res.soroban_reservation_id IS NOT NULL
+    `, [paymentRequestId]);
+    const row = held.rows[0];
+    if (!row) return;
+    let transactionHash: string | null = null;
+    let failure: string | null = null;
+    try {
+      transactionHash = (await this.adapter.cancel(requestIdBytes(paymentRequestId))).transactionHash;
+    } catch (error) {
+      failure = error instanceof Error ? error.message : String(error);
+    }
+    await this.pool.query(`
+      INSERT INTO audit_events (organization_id, entity_type, entity_id, event_type, source, payload)
+      VALUES ($1, 'payment_request', $2, $3, 'stellar', $4::jsonb)
+    `, [row.organization_id, paymentRequestId,
+      failure === null ? "funds_released_on_chain" : "on_chain_release_failed",
+      JSON.stringify({ transactionHash, message: failure })]);
+  }
+
+  private async recordDecision(actorId: string, paymentRequestId: string, input: DecidePaymentRequestInput): Promise<PaymentRequestMutationResult> {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
@@ -378,6 +511,19 @@ export class PaymentRequestService {
         VALUES ($1, $2, $3, $4, $5)
         RETURNING id, payment_request_id, approver_id, decision, reason, idempotency_key, decided_at
       `, [paymentRequestId, actor.id, input.decision, input.reason, idempotencyKey]);
+
+      if (input.decision === "approved") {
+        const lapsed = await client.query(
+          "SELECT 1 FROM reservations WHERE payment_request_id = $1 AND (status <> 'reserved' OR expires_at <= now())",
+          [paymentRequestId],
+        );
+        if (lapsed.rowCount) throw new ApiError(409, "HOLD_EXPIRED", "The money held for this request has been released or has expired");
+      } else {
+        await client.query(`
+          UPDATE reservations SET status = 'released', released_at = now(), release_reason = 'rejected'
+          WHERE payment_request_id = $1 AND status = 'reserved'
+        `, [paymentRequestId]);
+      }
 
       const nextStatus: PaymentRequestStatus = input.decision === "approved" ? "approved" : "rejected";
       const updated = await client.query<PaymentRequestRow>(`
@@ -478,8 +624,21 @@ export class PaymentRequestService {
         limit_amount::text, protected_reserve_floor::text,
         reserved_amount::text, spent_amount::text, status
       FROM allocations WHERE id = $1
+      FOR UPDATE
     `, [allocationId]);
     return result.rows[0] ?? null;
+  }
+
+  private async lockActiveAllocations(client: PoolClient, treasuryId: string): Promise<AllocationRow[]> {
+    const result = await client.query<AllocationRow>(`
+      SELECT id, treasury_id, allocation_key, name, description, soroban_allocation_id,
+        limit_amount::text, protected_reserve_floor::text,
+        reserved_amount::text, spent_amount::text, status
+      FROM allocations WHERE treasury_id = $1 AND status = 'active'
+      ORDER BY id
+      FOR UPDATE
+    `, [treasuryId]);
+    return result.rows;
   }
 
   private async getRecipient(client: PoolClient, recipientId: string): Promise<RecipientRow | null> {
@@ -600,7 +759,7 @@ export class PaymentRequestService {
     return row.request_key === input.requestKey
       && row.idempotency_key === input.idempotencyKey
       && row.treasury_id === input.treasuryId
-      && row.allocation_id === input.allocationId
+      && (input.allocationId === null ? row.policy_result?.selection !== undefined || row.allocation_id === null : row.allocation_id === input.allocationId)
       && row.recipient_id === input.recipientId
       && row.asset_id === input.assetId
       && row.amount === input.amount.toString()
