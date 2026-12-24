@@ -9,6 +9,13 @@ A company with 9,000 USDC does not always have 9,000 USDC to spend. Some of it i
 - **Live app:** https://asgard-flax.vercel.app (Stellar Testnet)
 - **Treasury contract:** [`CAUQQZVVBKH5S3T7TMMDUZLAGZGMCTX7MKNBOAWONDR6M42MHQJ5ZBNR`](https://stellar.expert/explorer/testnet/contract/CAUQQZVVBKH5S3T7TMMDUZLAGZGMCTX7MKNBOAWONDR6M42MHQJ5ZBNR)
 
+### Check it on-chain
+
+One payment made through the Asgard API on Stellar Testnet:
+
+- [Money held when the request was made](https://stellar.expert/explorer/testnet/tx/9d10802daa642d0e7cf8c178b4bb1e56c2605d7e1a14713b247fb804ccdcf7e2)
+- [Payment sent after approval](https://stellar.expert/explorer/testnet/tx/7a8352d008edd5e17ebda131d6305d6395a24ac13f97e96c0e67fc109db19aed)
+
 ## Who it is for
 
 Agencies, studios and other small teams that run several projects at once and pay contractors or suppliers in stablecoins. Today many track budgets in a spreadsheet and pay from one shared wallet, and the wallet knows nothing about the spreadsheet.
