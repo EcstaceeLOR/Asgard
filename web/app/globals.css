@@ -182,8 +182,9 @@ svg {
 
 .sidebar-top {
   position: relative;
-  z-index: 1;
+  z-index: 2;
   display: flex;
+  flex: 0 1 auto;
   flex-direction: column;
   min-height: 0;
 }
@@ -193,8 +194,7 @@ svg {
   z-index: 1;
   display: flex;
   flex-direction: column;
-  justify-content: flex-end;
-  min-height: 292px;
+  flex: none;
   margin-top: auto;
   padding-top: 12px;
 }
@@ -267,6 +267,15 @@ svg {
 .nav-list {
   display: grid;
   gap: 5px;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+@media (max-height: 640px) {
+  .sidebar .brand { padding-bottom: 14px; }
+  .nav-list { gap: 2px; }
+  .sidebar .nav-link { padding-block: 7px; }
 }
 
 .nav-link {

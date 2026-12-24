@@ -7,7 +7,7 @@ export const metadata: Metadata = {
   description: "Simple money control for Stellar. Set budgets, check payments, approve with care, and see where money goes.",
   applicationName: "Asgard",
   icons: {
-    icon: "/icon.svg",
+    icon: "/icon.png",
   },
 };
 

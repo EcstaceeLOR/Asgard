@@ -213,7 +213,7 @@ export function createApiServer(dependencies: ApiServerDependencies): Server {
         return;
       }
 
-      if (request.method === "GET" && requestUrl.pathname === "/api/v1/activity") {
+      if (request.method === "GET" && requestUrl.pathname === "/api/v1/payment-history") {
         const activity = await dependencies.treasuryRepository.getActivity();
         sendJson(response, 200, successResponse(activity, requestId), requestId);
         return;

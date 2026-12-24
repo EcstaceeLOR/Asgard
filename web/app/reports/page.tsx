@@ -55,7 +55,7 @@ export default function ReportsPage() {
     setError(null);
     Promise.all([
       apiGet<TreasuryOverview>("/api/v1/treasury", controller.signal),
-      apiGet<TreasuryActivity>("/api/v1/activity", controller.signal),
+      apiGet<TreasuryActivity>("/api/v1/payment-history", controller.signal),
     ])
       .then(([treasury, currentActivity]) => {
         setOverview(treasury);

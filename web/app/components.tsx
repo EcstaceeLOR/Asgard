@@ -332,11 +332,12 @@ export function OverviewPage() {
 
   useEffect(() => {
     const controller = new AbortController();
-    Promise.all([
-      apiGet<TreasuryOverview>("/api/v1/treasury", controller.signal),
-      apiGet<TreasuryActivity>("/api/v1/activity", controller.signal),
-    ])
+    // Budgets still show when payment history cannot be loaded.
+    const history = apiGet<TreasuryActivity>("/api/v1/payment-history", controller.signal)
+      .catch(() => null);
+    Promise.all([apiGet<TreasuryOverview>("/api/v1/treasury", controller.signal), history])
       .then(([treasury, currentActivity]) => {
+        if (controller.signal.aborted) return;
         setOverview(treasury);
         setActivity(currentActivity);
         setError(null);
@@ -381,7 +382,7 @@ export function OverviewPage() {
       />
       {error ? (
         <ErrorPanel message={error} onRetry={() => setRetry((value) => value + 1)} />
-      ) : !overview || !activity ? (
+      ) : !overview ? (
         <LoadingPanel />
       ) : (
         <>
@@ -452,7 +453,7 @@ export function OverviewPage() {
                   <p>Money paid and money held each month</p>
                 </div>
               </div>
-              <ActivityChart activity={activity} decimals={overview.asset.decimals} code={overview.asset.code} />
+              {activity ? <ActivityChart activity={activity} decimals={overview.asset.decimals} code={overview.asset.code} /> : <div className="empty-state compact">Payment history could not load. Your budgets above are up to date.</div>}
             </section>
             <section className="panel panel-pad">
               <div className="panel-heading">
@@ -460,9 +461,9 @@ export function OverviewPage() {
                   <h2>Recent payments</h2>
                   <p>The latest payments from your workspace</p>
                 </div>
-                <Link href="/activity" className="btn btn-secondary btn-small">View history</Link>
+                <Link href="/history" className="btn btn-secondary btn-small">View history</Link>
               </div>
-              <TransactionList transactions={activity.transactions} decimals={overview.asset.decimals} code={overview.asset.code} />
+              {activity ? <TransactionList transactions={activity.transactions} decimals={overview.asset.decimals} code={overview.asset.code} /> : <div className="empty-state compact">Payment history could not load. Your budgets above are up to date.</div>}
             </section>
           </div>
         </>

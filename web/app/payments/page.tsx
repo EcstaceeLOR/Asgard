@@ -281,7 +281,7 @@ export default function PaymentsPage() {
               ) : null}
               <div className="result-actions">
                 <Link href="/approvals" className="btn btn-secondary btn-small">Go to approvals</Link>
-                <Link href="/activity" className="btn btn-ghost btn-small">View history</Link>
+                <Link href="/history" className="btn btn-ghost btn-small">View history</Link>
               </div>
             </div>
           )}

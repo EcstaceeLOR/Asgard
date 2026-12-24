@@ -1,50 +1,7 @@
 export function AsgardMark({ size = 38, className = "" }: { size?: number; className?: string }) {
-  return (
-    <svg
-      className={`asgard-mark ${className}`}
-      width={size}
-      height={size}
-      viewBox="0 0 64 64"
-      fill="none"
-      aria-hidden="true"
-    >
-      <defs>
-        <linearGradient id="asgard-mark-a" x1="12" y1="8" x2="52" y2="56" gradientUnits="userSpaceOnUse">
-          <stop stopColor="#E6B8FF" />
-          <stop offset="0.48" stopColor="#A064FF" />
-          <stop offset="1" stopColor="#6A39F5" />
-        </linearGradient>
-        <linearGradient id="asgard-mark-b" x1="16" y1="34" x2="50" y2="51" gradientUnits="userSpaceOnUse">
-          <stop stopColor="#C68DFF" />
-          <stop offset="0.55" stopColor="#9B5CFF" />
-          <stop offset="1" stopColor="#6D3BEF" />
-        </linearGradient>
-        <linearGradient id="asgard-mark-c" x1="48" y1="34" x2="14" y2="51" gradientUnits="userSpaceOnUse">
-          <stop stopColor="#8B50FF" />
-          <stop offset="0.5" stopColor="#B579FF" />
-          <stop offset="1" stopColor="#6B37E8" />
-        </linearGradient>
-      </defs>
-      <g strokeLinecap="round" strokeLinejoin="round">
-        <path
-          d="M32 7.5C27.3 7.5 18.2 26.6 12.2 41.4C9.4 48.1 13.4 54 20.5 54H43.5C50.6 54 54.6 48.1 51.8 41.4C45.8 26.6 36.7 7.5 32 7.5Z"
-          stroke="url(#asgard-mark-a)"
-          strokeWidth="5.1"
-        />
-        <path
-          d="M16.5 35.6C24.2 35.6 35.5 41.2 48.4 49.4"
-          stroke="url(#asgard-mark-b)"
-          strokeWidth="5.1"
-        />
-        <path
-          d="M47.5 35.6C39.8 35.6 28.5 41.2 15.6 49.4"
-          stroke="url(#asgard-mark-c)"
-          strokeWidth="5.1"
-        />
-      </g>
-      <path d="M32 12.5C29.5 12.5 24.4 24 20 35.5" stroke="rgba(255,255,255,.28)" strokeWidth="1.4" strokeLinecap="round" />
-    </svg>
-  );
+  // The name "Asgard" always sits beside the mark, so the image itself is decorative.
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img src="/asgard-logo.png" className={`asgard-mark ${className}`} width={size} height={size} alt="" />;
 }
 
 export function RidgeArt({ className = "" }: { className?: string }) {

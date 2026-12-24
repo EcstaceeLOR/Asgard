@@ -43,7 +43,7 @@ const navItems: Array<{ href: string; label: string; icon: typeof LayoutDashboar
   { href: "/payments", label: "Payments", icon: CircleDollarSign },
   { href: "/reservations", label: "Holds", icon: CalendarClock },
   { href: "/approvals", label: "Approvals", icon: CheckCircle2 },
-  { href: "/activity", label: "History", icon: Activity },
+  { href: "/history", label: "History", icon: Activity },
   { href: "/reports", label: "Reports", icon: BarChart3 },
   { href: "/settings", label: "Settings", icon: Settings2 },
 ];
@@ -102,7 +102,7 @@ export function SearchButton() {
 
 export function NotificationLink() {
   return (
-    <Link className="icon-action" href="/activity" aria-label="Open history" title="View history">
+    <Link className="icon-action" href="/history" aria-label="Open history" title="View history">
       <Bell size={18} aria-hidden="true" />
     </Link>
   );
@@ -238,7 +238,7 @@ function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void 
     setLoading(true);
     Promise.all([
       apiGet<TreasuryOverview>("/api/v1/treasury", controller.signal),
-      apiGet<TreasuryActivity>("/api/v1/activity", controller.signal),
+      apiGet<TreasuryActivity>("/api/v1/payment-history", controller.signal),
     ])
       .then(([overview, currentActivity]) => {
         setTreasury(overview);
@@ -283,7 +283,7 @@ function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void 
       group: "Payments",
       label: transaction.purpose,
       detail: `${transaction.allocationName || "No budget"} · ${transaction.recipientName || "No recipient"}`,
-      href: "/activity",
+      href: "/history",
     }));
 
     const combined = [...base, ...allocations, ...transactions];
