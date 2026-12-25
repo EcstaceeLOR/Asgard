@@ -3836,3 +3836,103 @@ html { scroll-behavior: smooth; scroll-padding-top: 24px; }
 .ask-answer .agent-turns { margin-bottom: 12px; }
 
 .backup-amount { margin-top: 14px; }
+
+/* Moving between pages: the side menu stays put, its highlight slides, and the page rises into place. */
+::view-transition { background: var(--ink); }
+::view-transition-old(root) { animation: page-out 0.16s ease-in both; }
+::view-transition-new(root) { animation: page-in 0.38s cubic-bezier(0.2, 0.8, 0.2, 1) 0.08s both; }
+::view-transition-group(menu-highlight) { animation-duration: 0.38s; animation-timing-function: cubic-bezier(0.3, 1.25, 0.5, 1); }
+@keyframes page-out { to { opacity: 0; transform: translateY(-8px); } }
+@keyframes page-in { from { opacity: 0; transform: translateY(18px); } }
+@media (min-width: 901px) {
+  .sidebar { view-transition-name: menu; }
+  .sidebar .nav-link.active { view-transition-name: menu-highlight; }
+}
+
+/* Panels fade in when their data arrives, instead of popping in. */
+@media (prefers-reduced-motion: no-preference) {
+  .main-content > *:not(:first-child) { animation: rise 0.42s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
+}
+@keyframes rise { from { opacity: 0; translate: 0 14px; } }
+
+/* Landing page motion */
+body { overflow-x: clip; }
+.lp-fan { --fan: 0; position: relative; min-width: 0; }
+.lp-fan .lp-example { z-index: 1; }
+.lp-fan-card { position: absolute; inset: 0; display: grid; align-content: space-evenly; padding: 26px 18px; border: 1px solid rgba(176, 157, 255, 0.34); border-radius: 24px; color: #e6defd; font-weight: 650; transform-origin: 50% 100%; transition: transform 0.5s cubic-bezier(0.2, 0.9, 0.25, 1.1); will-change: transform; }
+.lp-fan-card p { display: flex; align-items: center; gap: 12px; }
+.lp-fan-card p span { display: grid; flex: none; width: 38px; height: 38px; place-items: center; border-radius: 12px; }
+.lp-fan-left { background: linear-gradient(200deg, #4a2aa8, #1b1346 70%); transform: translateX(calc(var(--fan) * -6%)) rotate(calc(var(--fan) * -6deg)) scale(0.96); }
+.lp-fan-left span { background: rgba(192, 160, 255, 0.22); color: #e4d6ff; }
+.lp-fan-right { justify-items: end; background: linear-gradient(160deg, #17705b, #0f2a33 70%); transform: translateX(calc(var(--fan) * 6%)) rotate(calc(var(--fan) * 6deg)) scale(0.96); }
+.lp-fan-right span { background: var(--mint); color: #06281d; }
+
+.lp-showcase-head { display: flex; align-items: center; justify-content: space-between; gap: 20px; }
+.lp-showcase-head button { display: grid; flex: none; width: 46px; height: 46px; place-items: center; border: 1px solid var(--line-strong); border-radius: 50%; background: linear-gradient(180deg, #2a2260, #16123a); color: #fff; cursor: pointer; }
+.lp-showcase-head button:hover { border-color: var(--violet-bright); }
+.lp-track { --card: min(440px, 84%); position: relative; display: flex; gap: 22px; margin-top: 26px !important; padding: 12px calc(50% - var(--card) / 2) !important; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; -webkit-mask-image: linear-gradient(90deg, transparent, #000 9%, #000 91%, transparent); mask-image: linear-gradient(90deg, transparent, #000 9%, #000 91%, transparent); }
+.lp-track::-webkit-scrollbar { display: none; }
+.lp-track li { flex: 0 0 var(--card); scroll-snap-align: center; opacity: 0.45; transform: scale(0.93); transition: opacity 0.5s ease, transform 0.5s cubic-bezier(0.2, 0.9, 0.25, 1.1); }
+.lp-track li.active { opacity: 1; transform: none; }
+.lp-scene { display: grid; align-content: center; gap: 14px; height: 268px; padding: 26px; overflow: hidden; border: 1px solid var(--line-strong); border-radius: 26px; background: radial-gradient(110% 80% at 10% 0%, rgba(124, 77, 255, 0.36), transparent 64%), linear-gradient(170deg, #19143f, #0c0a20 76%); box-shadow: inset 0 1px rgba(255, 255, 255, 0.08); }
+.lp-scene-label { display: flex; align-items: center; gap: 11px; margin: 14px 0 0 6px; padding: 4px; border: 0; background: none; color: #fff; font: inherit; font-weight: 650; text-align: left; cursor: pointer; }
+.lp-scene-label span { display: grid; flex: none; width: 34px; height: 34px; place-items: center; border-radius: 50%; background: rgba(155, 107, 255, 0.24); color: var(--violet-bright); }
+.sc-caption { color: #c5c0de; font-size: 15px; }
+.sc-number { position: relative; color: #fff; font-family: var(--font-display); font-size: clamp(36px, 4vw, 46px); font-weight: 750; letter-spacing: -0.03em; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.lp .sc-number small { font-family: var(--font-sans); font-size: 16px; font-weight: 600; letter-spacing: 0; }
+.sc-new { display: inline-block; }
+.sc-old { position: absolute; left: 0; opacity: 0; }
+.sc-bubble { padding: 18px 20px !important; border: 1px solid rgba(192, 160, 255, 0.3); border-radius: 20px 20px 20px 6px; background: rgba(132, 88, 245, 0.24); color: #fff; font-size: 18px; line-height: 1.5; }
+.sc-type { display: block; width: fit-content; }
+.sc-result { display: flex; align-items: center; gap: 9px; color: var(--mint); font-size: 15px; font-weight: 650; }
+.sc-result svg, .sc-row svg { flex: none; }
+.sc-amber { color: var(--amber); }
+.sc-rose { color: var(--rose); }
+.sc-bar { height: 10px; overflow: hidden; border-radius: 10px; background: var(--mint); }
+.sc-bar i { display: block; width: 10%; height: 100%; margin-left: auto; background: var(--amber); }
+.sc-row { display: flex; align-items: center; gap: 9px; padding: 11px 13px !important; border-radius: 13px; background: rgba(95, 231, 186, 0.12); color: #e9fff7; font-size: 14.5px; }
+.sc-row strong { margin-left: auto; color: var(--mint); white-space: nowrap; }
+.sc-wait { background: rgba(244, 196, 93, 0.12); color: #fff4d9; }
+.sc-wait strong { color: var(--amber); }
+.sc-button { position: relative; display: grid; height: 52px; margin-top: 6px !important; overflow: hidden; border-radius: 15px; background: var(--mint); color: #06281d; font-weight: 700; }
+.sc-button span { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 9px; }
+.sc-before { background: linear-gradient(180deg, #8d5cf6, #6a34dc); color: #fff; opacity: 0; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .lp-lines span, .lp-hero .lp-lead, .lp-actions, .lp-hero .lp-small { animation: rise 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
+  .lp-lines span:nth-child(2) { animation-delay: 0.1s; }
+  .lp-lines span:nth-child(3) { animation-delay: 0.2s; }
+  .lp-hero .lp-lead { animation-delay: 0.3s; }
+  .lp-actions, .lp-hero .lp-small { animation-delay: 0.4s; }
+  .lp-example li { animation: rise 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
+  .lp-example li:nth-child(1) { animation-delay: 0.35s; }
+  .lp-example li:nth-child(2) { animation-delay: 0.5s; }
+  .lp-example li:nth-child(3) { animation-delay: 0.65s; }
+
+  .active .sc-in { animation: rise 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
+  .active .sc-type { animation: sc-type 1.1s steps(28) 0.3s backwards; }
+  .active .sc-type-2 { animation-delay: 1.3s; animation-duration: 0.8s; }
+  .active .sc-old { animation: sc-leave 0.4s ease 1s backwards; }
+  .active .sc-new { animation: rise 0.5s ease 1.25s backwards; }
+  .active .sc-bar i { animation: sc-fill 0.8s cubic-bezier(0.2, 0.8, 0.2, 1) 1.1s backwards; }
+  .active .sc-button { animation: sc-press 0.4s ease 1.6s; }
+  .active .sc-before { animation: sc-leave 0.3s ease 1.8s backwards; }
+  .active .sc-shake { animation: sc-shake 0.5s ease 1s; }
+
+  @supports (animation-timeline: view()) {
+    .lp-section > * { animation: rise linear backwards; animation-timeline: view(); animation-range: entry 0% entry 70%; }
+  }
+}
+@keyframes sc-type { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
+@keyframes sc-leave { from { opacity: 1; } to { opacity: 0; transform: translateY(-12px); } }
+@keyframes sc-fill { from { width: 0; } }
+@keyframes sc-press { 40% { transform: scale(0.95); } }
+@keyframes sc-shake { 20%, 60% { transform: translateX(-9px); } 40%, 80% { transform: translateX(9px); } }
+
+@media (max-width: 900px) {
+  .lp-fan { margin: 34px 14px 0; }
+  .lp-fan-left { transform: translate(calc(var(--fan) * -4%), calc(var(--fan) * -20px)) rotate(calc(var(--fan) * -4deg)) scale(0.97); }
+  .lp-fan-right { transform: translate(calc(var(--fan) * 4%), calc(var(--fan) * -20px)) rotate(calc(var(--fan) * 4deg)) scale(0.97); }
+  .lp-scene { height: 256px; padding: 20px; }
+}
+@media (prefers-reduced-motion: reduce) { .lp-fan-card, .lp-track li { transition: none; } }

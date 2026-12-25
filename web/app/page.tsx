@@ -2,6 +2,8 @@ import { ArrowRight, ArrowUpRight, Check, LockKeyhole, X } from "lucide-react";
 import Link from "next/link";
 import { WalletControl } from "../lib/workspace";
 import { AsgardMark } from "./brand";
+import { HeroFan } from "./hero-fan";
+import { Showcase } from "./showcase";
 
 const explorer = "https://stellar.expert/explorer/testnet";
 const repository = "https://github.com/EcstaceeLOR/Asgard";
@@ -75,7 +77,7 @@ export default function HomePage() {
             <p className="lp-small">Look around without signing in. The demo runs on Stellar&apos;s test network, so no real money is involved.</p>
           </div>
 
-          <figure className="lp-example">
+          <HeroFan><figure className="lp-example">
             <figcaption className="lp-request">
               <span>Example request</span>
               <p>Pay Dev Freelance <strong>2,000 USDC</strong> for Project Alpha website development</p>
@@ -92,7 +94,7 @@ export default function HomePage() {
               ))}
             </ul>
             <p className="lp-held"><span><LockKeyhole size={17} aria-hidden="true" /></span> 2,000 USDC held from Project Alpha, waiting for approval</p>
-          </figure>
+          </figure></HeroFan>
         </section>
 
         <section className="lp-section">
@@ -111,6 +113,8 @@ export default function HomePage() {
             ))}
           </ul>
         </section>
+
+        <Showcase />
 
         <section className="lp-section" id="how-it-works">
           <h2>From request to payment</h2>

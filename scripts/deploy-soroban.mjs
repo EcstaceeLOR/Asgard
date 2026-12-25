@@ -2,7 +2,7 @@ import "dotenv/config";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { Asset, Keypair, Networks, Operation, TransactionBuilder, contract, rpc } from "@stellar/stellar-sdk";
+import { Asset, Contract, Keypair, Networks, Operation, StrKey, TransactionBuilder, contract, rpc } from "@stellar/stellar-sdk";
 import pg from "pg";
 
 const { Pool } = pg;
@@ -69,6 +69,13 @@ async function verifyAssetContract() {
       throw new Error("The signer does not hold enough of the configured asset for TREASURY_DEPOSIT_AMOUNT");
     }
   }
+}
+
+/** A new installation starts with a placeholder ID, which must not count as a contract that could be replaced. */
+async function isDeployed(contractId) {
+  if (!contractId || !StrKey.isValidContract(contractId)) return false;
+  const { entries } = await rpcServer.getLedgerEntries(new Contract(contractId).getFootprint());
+  return entries.length > 0;
 }
 
 async function submit(operation) {
@@ -240,7 +247,7 @@ async function main() {
     await verifyAssetContract();
     const existing = await pool.query("SELECT soroban_contract_id FROM treasury_accounts WHERE id = $1", [config.treasuryId]);
     if (existing.rowCount !== 1) throw new Error(`Treasury ${config.treasuryId} was not found; run npm run db:seed first`);
-    if (existing.rows[0].soroban_contract_id && process.env.FORCE_REDEPLOY !== "1") {
+    if (process.env.FORCE_REDEPLOY !== "1" && await isDeployed(existing.rows[0].soroban_contract_id)) {
       throw new Error(`Treasury already has Soroban contract ${existing.rows[0].soroban_contract_id}; set FORCE_REDEPLOY=1 only for an intentional replacement`);
     }
     const deployed = await deployContract(wasm);

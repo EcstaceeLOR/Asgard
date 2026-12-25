@@ -1,0 +1,90 @@
+name: Deployment check
+
+# Deploys Asgard from scratch on Stellar Testnet with throwaway wallets, then makes real test payments with it.
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deployment-check
+
+jobs:
+  testnet:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: asgard
+          POSTGRES_PASSWORD: asgard
+          POSTGRES_DB: asgard
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U asgard -d asgard"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgres://asgard:asgard@localhost:5432/asgard
+      STELLAR_NETWORK: testnet
+      STELLAR_HORIZON_URL: https://horizon-testnet.stellar.org
+      SOROBAN_RPC_URL: https://soroban-testnet.stellar.org
+      # A placeholder until the contract below exists.
+      SOROBAN_CONTRACT_ID: CBXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
+      TREASURY_ASSET_DECIMALS: 7
+      TREASURY_DEPOSIT_AMOUNT: "470000000000"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Create throwaway wallets
+        run: node scripts/create-test-wallets.mjs
+      - run: npm run db:migrate
+      - run: npm run db:seed
+      - name: Let the demo payees receive the test coin
+        run: node scripts/setup-testnet-demo.mjs
+      - name: Deploy and configure the contract
+        run: |
+          node scripts/deploy-soroban.mjs > deployment.json
+          cat deployment.json
+          echo "SOROBAN_CONTRACT_ID=$(node -p 'JSON.parse(fs.readFileSync("deployment.json")).contractId')" >> "$GITHUB_ENV"
+      - name: Start the API the way production does
+        run: |
+          NODE_ENV=production PORT=3001 npm run start:production > api.log 2>&1 &
+          for _ in $(seq 30); do curl -fsS http://127.0.0.1:3001/healthz && break; sleep 1; done
+          curl -fsS http://127.0.0.1:3001/healthz | grep -q '"signer":"configured"' || { cat api.log; exit 1; }
+          curl -fsS http://127.0.0.1:3001/api/v1/treasury | grep -q "$SOROBAN_CONTRACT_ID"
+      - name: Approve and send real test payments
+        env:
+          NODE_ENV: test
+          ASGARD_INTEGRATION: "1"
+          ASGARD_LIVE_STELLAR: "1"
+        run: npx tsx --test --test-name-pattern="live Stellar flow" test/integration.test.ts | tee live.log
+      - name: Write the evidence
+        run: |
+          {
+            echo "### Deployed and tested on Stellar Testnet"
+            echo "Contract: https://stellar.expert/explorer/testnet/contract/$SOROBAN_CONTRACT_ID"
+            echo '```'; grep -E "Wallet approval|Payment|Agent|Backup" live.log; echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deployment-evidence
+          path: |
+            deployment.json
+            live.log

@@ -132,6 +132,8 @@ npm run contract:test                         # Soroban contract
 
 The integration tests send four requests at once against one budget and check that exactly one succeeds. `ASGARD_LIVE_STELLAR=1` adds a test that makes real testnet payments. It signs as the manager, so it needs a contract deployed for a throwaway wallet and that wallet's key in `ASGARD_LIVE_MANAGER_SECRET`. Run it by itself with `--test-name-pattern="live Stellar"`.
 
+**Deployment check.** Every version tag and pull request to `main` deploys Asgard from scratch on Stellar Testnet with throwaway wallets, then approves and sends real test payments. [See the runs](https://github.com/EcstaceeLOR/Asgard/actions/workflows/deployment.yml). Each one links to its contract and transactions.
+
 ## Architecture
 
 | Part | Job |
