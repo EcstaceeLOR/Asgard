@@ -47,10 +47,6 @@ Teams keep that split in a spreadsheet, and a spreadsheet cannot stop a payment.
   </tr>
 </table>
 
-## See it move
-
-![A tour of the live site: the home page, the examples, and moving between Overview, Budgets, Agent and Reports](docs/images/tour.webp)
-
 ## Inside the app
 
 **Overview** shows what is really free to spend, and takes a payment instruction in one line.
