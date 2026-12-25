@@ -1,6 +1,7 @@
 "use client";
 
-import { Check, FolderKanban, LockKeyhole } from "lucide-react";
+import { Check, FolderKanban, LockKeyhole, Plus } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import {
   AllocationDetails, TreasuryOverview, allocationAvailable, apiGet, asBigInt, formatMoney, getErrorMessage, shortAddress, stellarExplorerUrl,
@@ -61,6 +62,7 @@ export default function BudgetsPage() {
               <h2>Your budgets ({allocations.length})</h2>
               <p>{money(total)} in total</p>
             </div>
+            <Link href="/payments" className="btn btn-secondary btn-small"><Plus size={15} aria-hidden="true" />Make a payment</Link>
           </div>
           <div className="budget-cards">
             {allocations.map((item) => {
