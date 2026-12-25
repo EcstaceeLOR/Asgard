@@ -6,6 +6,7 @@ import {
   AuditRecord,
   apiGet,
   formatDateTime,
+  formatMoney,
   shortHash,
   stellarExplorerUrl,
 } from "../../lib/api";
@@ -16,6 +17,7 @@ import { ErrorPanel, Header, LoadingPanel, SignInPanel } from "../components";
 function humanize(value: string): string {
   const text = value
     .replaceAll("settlement", "payment")
+    .replace(/([a-z])([A-Z])/g, (_, before: string, after: string) => `${before} ${after.toLowerCase()}`)
     .replace(/[._-]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -38,17 +40,19 @@ function payloadHash(payload: unknown): string | null {
   return typeof value === "string" && value.length > 10 ? value : null;
 }
 
+const MONEY = /amount|limit$|payment$/i;
+
+/** What changed, in words. Identifiers and nested data are left out, and money is written as money. */
 function payloadSummary(payload: unknown): string {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) return "—";
-  const record = payload as Record<string, unknown>;
-  const preferred = ["reason", "decision", "outcome", "failureCode", "failureMessage", "status"];
-  for (const key of preferred) {
-    const value = record[key];
-    if (typeof value === "string" && value.trim()) return value.replaceAll("_", " ");
-  }
-  const keys = Object.keys(record).filter((key) => key !== "transactionHash");
-  if (keys.length === 0) return "—";
-  return keys.slice(0, 2).map((key) => `${key}: ${String(record[key]).slice(0, 32)}`).join(" · ");
+  const parts = Object.entries(payload).flatMap(([key, value]) => {
+    if (typeof value !== "string" && typeof value !== "number") return [];
+    const text = String(value);
+    if (!text.trim() || /hash|id$|key$|url|address|version|ledger/i.test(key) || /^[0-9a-f-]{32,}$/i.test(text)) return [];
+    if (MONEY.test(key) && /^\d+$/.test(text)) return [`${humanize(key)}: ${formatMoney(text, 7, "USDC")}`];
+    return [["reason", "name"].includes(key) ? text : `${humanize(key)}: ${/^\d{4}-\d\d-\d\dT/.test(text) ? formatDateTime(text) : text.replaceAll("_", " ")}`];
+  });
+  return parts.slice(0, 4).join(" · ") || "—";
 }
 
 function csvValue(value: unknown): string {
@@ -184,7 +188,6 @@ export default function ActivityPage() {
                   </div>
                   <div>
                     <span>{payloadSummary(event.payload)}</span>
-                    <p>{event.entityId ? `Ref ${event.entityId.slice(0, 8)}` : "—"}</p>
                   </div>
                   <span className={`status-pill ${event.source === "stellar" || event.source === "soroban" ? "status-settled" : "status-neutral"}`}>{sourceLabel(event.source)}</span>
                   <span>

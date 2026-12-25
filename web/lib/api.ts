@@ -52,6 +52,14 @@ export interface AllocationDetails {
   recipients: Array<{ id: string; displayName: string; stellarAddress: string; approved: boolean }>;
 }
 
+/** Everyone who can be paid, and everything a budget can be built from. */
+export interface Directory {
+  payees: Array<{ id: string; displayName: string; stellarAddress: string; allocationIds: string[] }>;
+  categories: Array<{ key: string; name: string; description: string | null }>;
+  /** Null when Stellar could not be reached. */
+  contract: { unassignedAmount: string; updateWaiting: boolean } | null;
+}
+
 export interface ActivityTransaction {
   id: string;
   requestKey: string;
@@ -161,7 +169,14 @@ export type ManagerAction =
   | { type: "approve_payment"; paymentRequestId: string }
   | { type: "grant_mandate"; allocationId: string; maxPayment: string; totalLimit: string; expiresAt: string; scope: "manager" | "members" }
   | { type: "revoke_mandate"; allocationId: string }
-  | { type: "set_backup_amount"; allocationId: string; amount: string; reason: string };
+  | { type: "set_backup_amount"; allocationId: string; amount: string; reason: string }
+  | {
+    type: "create_budget"; name: string; description: string | null; fromAllocationId: string | null;
+    amount: string; maxPayment: string; backupAmount: string; categoryKeys: string[]; recipientIds: string[];
+  }
+  | { type: "move_money"; fromAllocationId: string; toAllocationId: string; amount: string; reason: string }
+  | { type: "set_payee"; name: string; address: string; allocationIds: string[] }
+  | { type: "upgrade_contract" };
 
 export interface ManagerActionResult {
   transactionHash: string;
@@ -365,6 +380,11 @@ export function parseMoneyInput(value: string, decimals: number): string {
   const result = BigInt(whole) * 10n ** BigInt(decimals) + BigInt((fraction + "0".repeat(decimals)).slice(0, decimals) || "0");
   if (result <= 0n) throw new Error("Amount must be greater than zero");
   return result.toString();
+}
+
+/** Like parseMoneyInput, but zero is allowed. */
+export function parseMoneyOrZero(value: string, decimals: number): bigint {
+  return /^0+(\.0+)?$/.test(value.trim()) ? 0n : BigInt(parseMoneyInput(value, decimals));
 }
 
 export function shortAddress(address: string, leading = 6, trailing = 5): string {

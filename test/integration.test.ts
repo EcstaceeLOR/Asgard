@@ -14,9 +14,9 @@ import { SettlementService } from "../src/services/settlement.js";
 import { WorkflowService } from "../src/services/workflows.js";
 import { AgentService } from "../src/services/agent.js";
 import { InstructionReader } from "../src/services/ai-reader.js";
-import { ManagerActionService } from "../src/services/manager-actions.js";
+import { ManagerActionService, type ManagerAction } from "../src/services/manager-actions.js";
 import { createSorobanAdapter } from "../src/stellar/soroban.js";
-import { StellarExecutionError, type SorobanSettlementAdapter } from "../src/stellar/types.js";
+import { StellarExecutionError, type ManagerCall, type SorobanSettlementAdapter } from "../src/stellar/types.js";
 import { createReconciliationWorker } from "../src/services/reconciliation.js";
 import type { Pool } from "pg";
 
@@ -475,13 +475,13 @@ test("a backup amount changes only when the contract accepted the manager's sign
   assert.ok(user);
   const wallet = Keypair.random().publicKey();
   const original = await floor();
-  let onChain = 0n;
+  let landed = false;
   let send: () => Promise<{ transactionHash: string }> = async () => ({ transactionHash: "b".repeat(64) });
   const fake = {
     manager: async () => wallet,
     prepareForWallet: async () => ({ transactionXdr: "", transactionHash: "b".repeat(64), networkPassphrase: "" }),
     submitSigned: () => send(),
-    backupAmount: async () => onChain,
+    confirmed: async () => landed,
   } as unknown as SorobanSettlementAdapter;
   const service = new ManagerActionService(db, fake, null as never, null as never);
   const change = async (value: number) => service.submit(user.id,
@@ -500,14 +500,92 @@ test("a backup amount changes only when the contract accepted the manager's sign
 
     // The reply was lost, so the contract is asked what really happened.
     send = async () => { throw new StellarExecutionError("timeout", "SOROBAN_NETWORK_ERROR", true); };
-    onChain = BigInt(amount(500));
     await assert.rejects(change(100), /timeout/);
     assert.equal(await floor(), amount(500));
-    onChain = BigInt(amount(100));
+    landed = true;
     await change(100);
     assert.equal(await floor(), amount(100));
   } finally {
     await db.query("UPDATE allocations SET protected_reserve_floor = $2 WHERE id = $1", [ids.beta, original]);
+    await db.query("UPDATE users SET wallet_address = $2 WHERE id = $1", [user.id, user.wallet_address]);
+  }
+});
+
+test("the manager creates a budget, adds a payee to it and moves money, all signed", { skip: !enabled }, async () => {
+  assert.ok(pool);
+  const db = pool;
+  const user = (await db.query<{ id: string; wallet_address: string | null }>("SELECT id, wallet_address FROM users WHERE role = 'admin' LIMIT 1")).rows[0];
+  assert.ok(user);
+  const wallet = Keypair.random().publicKey();
+  const newcomer = Keypair.random().publicKey();
+  const calls: ManagerCall[] = [];
+  let send: () => Promise<{ transactionHash: string }> = async () => ({ transactionHash: "c".repeat(64) });
+  let canReceive = false;
+  const fake = {
+    manager: async () => wallet,
+    prepareForWallet: async (_wallet: string, call: ManagerCall) => {
+      calls.push(call);
+      return { transactionXdr: "", transactionHash: "c".repeat(64), networkPassphrase: "" };
+    },
+    submitSigned: () => send(),
+    confirmed: async () => false,
+    nextBudgetNumber: async () => 90,
+    unassignedAmount: async () => 0n,
+    canReceive: async () => canReceive,
+  } as unknown as SorobanSettlementAdapter;
+  const service = new ManagerActionService(db, fake, null as never, null as never);
+  const sign = async (action: ManagerAction) => service.submit(user.id, (await service.prepare(user.id, action)).actionId, "signed");
+  const limits = async () => Object.fromEntries((await db.query<{ id: string; total: string }>(
+    "SELECT id, limit_amount::text AS total FROM allocations WHERE status = 'active'",
+  )).rows.map((row) => [row.id, row.total]));
+  const directory = async () => success(await api<{ payees: Array<{ id: string; displayName: string; allocationIds: string[] }> }>("/api/v1/directory")).payees;
+  const budget = {
+    type: "create_budget" as const, name: "Marketing & Ads", description: null, amount: BigInt(amount(1_000)), backupAmount: BigInt(amount(100)),
+    maxPayment: BigInt(amount(300)), categoryKeys: ["development"], recipientIds: [ids.devRecipient], fromAllocationId: ids.alpha as string | null,
+  };
+  const before = await limits();
+  let budgetId = "";
+  await db.query("UPDATE users SET wallet_address = $2 WHERE id = $1", [user.id, wallet]);
+  try {
+    await assert.rejects(sign({ ...budget, name: "project alpha" }), /already have a budget/);
+    await assert.rejects(sign({ ...budget, maxPayment: BigInt(amount(901)) }), /largest payment/);
+    await assert.rejects(sign({ ...budget, amount: BigInt(amount(19_000)) }), /does not have that much left/);
+    await assert.rejects(sign({ ...budget, fromAllocationId: null }), /not that much money outside/);
+    send = async () => { throw new StellarExecutionError("refused", "SOROBAN_TRANSACTION_FAILED", false); };
+    await assert.rejects(sign(budget), /refused/);
+    assert.deepEqual(await limits(), before, "a refused budget must not move any money");
+
+    send = async () => ({ transactionHash: "c".repeat(64) });
+    await sign(budget);
+    const created = calls.at(-1);
+    assert.ok(created?.method === "create_budget");
+    assert.deepEqual([created.name, created.allocationId, created.from], ["marketing_ads", 90, 1]);
+    budgetId = (await db.query<{ id: string }>("SELECT id FROM allocations WHERE name = 'Marketing & Ads'")).rows[0]?.id ?? "";
+    assert.equal((await limits())[budgetId], amount(1_000));
+    assert.equal(BigInt((await limits())[ids.alpha] ?? 0), BigInt(before[ids.alpha] ?? 0) - BigInt(amount(1_000)));
+
+    const payee = { type: "set_payee" as const, name: "Ada Prints", address: newcomer, allocationIds: [budgetId] };
+    await assert.rejects(sign({ ...payee, address: "GABC" }), /not a Stellar wallet address/);
+    await assert.rejects(sign({ ...payee, name: "dev freelance" }), /already has that name/);
+    await assert.rejects(sign(payee), /cannot receive USDC yet/);
+    canReceive = true;
+    await sign(payee);
+    const added = (await directory()).find((item) => item.displayName === "Ada Prints");
+    assert.deepEqual(added?.allocationIds, [budgetId]);
+    await sign({ ...payee, allocationIds: [] });
+    assert.equal((await directory()).some((item) => item.displayName === "Ada Prints"), false);
+
+    const move = { type: "move_money" as const, fromAllocationId: budgetId, toAllocationId: ids.alpha, reason: "Campaign cancelled" };
+    await assert.rejects(sign({ ...move, amount: BigInt(amount(901)) }), /does not have that much left/);
+    await sign({ ...move, amount: BigInt(amount(900)) });
+    assert.equal((await limits())[budgetId], amount(100), "the backup amount stays behind");
+  } finally {
+    if (budgetId) {
+      await db.query("DELETE FROM policy_configs WHERE allocation_id = $1", [budgetId]);
+      await db.query("DELETE FROM allocations WHERE id = $1", [budgetId]);
+    }
+    await db.query("DELETE FROM recipients WHERE stellar_address = $1", [newcomer]);
+    await db.query("UPDATE allocations SET limit_amount = $2 WHERE id = $1", [ids.alpha, before[ids.alpha]]);
     await db.query("UPDATE users SET wallet_address = $2 WHERE id = $1", [user.id, user.wallet_address]);
   }
 });

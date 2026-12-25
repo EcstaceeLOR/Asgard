@@ -130,7 +130,7 @@ export default function ApprovalsPage() {
   }
 
   const title = "Approve payments";
-  const subtitle = "Check payments that need your OK. You can say yes or no.";
+  const subtitle = "Check each payment, then approve or refuse it.";
 
   if (!hydrated) {
     return <AppShell><Header eyebrow="Asgard / Approvals" title={title} subtitle={subtitle} /><LoadingPanel label="Loading payments to review…" /></AppShell>;
@@ -196,7 +196,7 @@ export default function ApprovalsPage() {
             <>
               <div className="panel-heading">
                 <div>
-                  <div className="eyebrow">Payment {selected.requestKey}</div>
+                  <div className="eyebrow">Selected payment</div>
                   <h2>{selected.purpose}</h2>
                   <p>{selected.recipientName} · {selected.allocationName || "No budget"} · {selected.categoryKey}</p>
                 </div>
@@ -232,7 +232,7 @@ export default function ApprovalsPage() {
                     {rejecting ? (
                       <div className="reject-box">
                         <label className="field">
-                          <span>Why are you saying no?</span>
+                          <span>Why are you refusing it?</span>
                           <textarea
                             className="input textarea"
                             value={rejectReason}
@@ -250,7 +250,7 @@ export default function ApprovalsPage() {
                             onClick={() => void decide("rejected", rejectReason)}
                           >
                             {busy === "rejected" ? <Loader2 size={15} className="spin" aria-hidden="true" /> : <X size={15} aria-hidden="true" />}
-                            Yes, say no
+                            Refuse payment
                           </button>
                           <button type="button" className="btn btn-ghost" onClick={() => setRejecting(false)} disabled={busy !== null}>Cancel</button>
                         </div>
@@ -262,7 +262,7 @@ export default function ApprovalsPage() {
                           {walletSigning ? "Approve and pay with my wallet" : "Yes, approve payment"}
                         </button>
                         <button type="button" className="btn btn-secondary" onClick={() => setRejecting(true)} disabled={busy !== null}>
-                          <X size={16} aria-hidden="true" />No, say no
+                          <X size={16} aria-hidden="true" />Refuse
                         </button>
                       </div>
                     )}

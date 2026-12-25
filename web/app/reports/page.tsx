@@ -212,14 +212,14 @@ export default function ReportsPage() {
                 const committed = asBigInt(allocation.reservedAmount) + asBigInt(allocation.spentAmount);
                 const share = shareUsed(committed, limit);
                 return (
-                  <div className="table-row report-row" key={allocation.id}>
+                  <div className="table-row report-row labelled" key={allocation.id}>
                     <div>
                       <strong>{allocation.name}</strong>
                       <p>{share.label} used · {allocation.status}</p>
                     </div>
-                    <span>{formatMoney(allocation.limitAmount, asset.decimals, asset.code)}</span>
-                    <span style={{ color: "var(--mint)" }}>{formatMoney(allocationAvailable(allocation), asset.decimals, asset.code)}</span>
-                    <span>{formatMoney(committed, asset.decimals, asset.code)}</span>
+                    <span data-label="Total">{formatMoney(allocation.limitAmount, asset.decimals, asset.code)}</span>
+                    <span data-label="Left" style={{ color: "var(--mint)" }}>{formatMoney(allocationAvailable(allocation), asset.decimals, asset.code)}</span>
+                    <span data-label="Used">{formatMoney(committed, asset.decimals, asset.code)}</span>
                   </div>
                 );
               })}

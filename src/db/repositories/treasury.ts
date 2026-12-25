@@ -36,6 +36,12 @@ export interface AllocationDetails {
   recipients: Array<{ id: string; displayName: string; stellarAddress: string; approved: boolean }>;
 }
 
+/** Everything a budget can be built from. */
+export interface Directory {
+  payees: Array<{ id: string; displayName: string; stellarAddress: string; allocationIds: string[] }>;
+  categories: Array<{ key: string; name: string; description: string | null }>;
+}
+
 export interface ActivityTransaction {
   id: string;
   requestKey: string;
@@ -378,6 +384,23 @@ export class TreasuryRepository {
     };
   }
 
+  async getDirectory(): Promise<Directory> {
+    const [payees, categories] = await Promise.all([
+      this.pool.query<{ id: string; displayName: string; stellarAddress: string; allocationIds: string[] }>(`
+        SELECT r.id, r.display_name AS "displayName", r.stellar_address AS "stellarAddress",
+               COALESCE(array_agg(a.id::text ORDER BY a.created_at) FILTER (WHERE a.id IS NOT NULL), '{}') AS "allocationIds"
+        FROM recipients r
+        LEFT JOIN allocation_recipients ar ON ar.recipient_id = r.id
+        LEFT JOIN allocations a ON a.id = ar.allocation_id AND a.status <> 'archived'
+        WHERE r.approved
+        GROUP BY r.id
+        ORDER BY r.display_name
+      `),
+      this.pool.query<Directory["categories"][number]>("SELECT key, name, description FROM expense_categories ORDER BY name"),
+    ]);
+    return { payees: payees.rows, categories: categories.rows };
+  }
+
   async getActivity(): Promise<TreasuryActivity> {
     const [transactionsResult, monthsResult] = await Promise.all([
       this.pool.query<{
@@ -399,6 +422,8 @@ export class TreasuryRepository {
         LEFT JOIN allocations a ON a.id = p.allocation_id
         JOIN recipients r ON r.id = p.recipient_id
         LEFT JOIN settlements s ON s.payment_request_id = p.id
+        -- Archived budgets only ever moved the treasury between contracts, which is not spending.
+        WHERE a.status IS DISTINCT FROM 'archived'
         ORDER BY occurred_at DESC
         LIMIT 20
       `),
@@ -416,6 +441,7 @@ export class TreasuryRepository {
         FROM months m
         LEFT JOIN payment_requests p
           ON p.created_at >= m.month AND p.created_at < m.month + interval '1 month'
+          AND NOT EXISTS (SELECT 1 FROM allocations a WHERE a.id = p.allocation_id AND a.status = 'archived')
         GROUP BY m.month
         ORDER BY m.month ASC
       `),

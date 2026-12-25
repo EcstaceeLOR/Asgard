@@ -77,7 +77,7 @@ export default function ReservationsPage() {
   }
 
   const title = "Payment holds";
-  const subtitle = "See payments that are approved and waiting to be sent.";
+  const subtitle = "Money set aside for a payment, so nobody can promise it twice.";
 
   if (!hydrated) {
     return <AppShell><Header eyebrow="Asgard / Holds" title={title} subtitle={subtitle} /><LoadingPanel label="Loading payment holds…" /></AppShell>;
@@ -115,14 +115,10 @@ export default function ReservationsPage() {
         {reservations?.length ? (
           <div className="reservation-table">
             <div className="table-header reservation-head">
-              <span>Ref</span><span>Payment</span><span>Budget</span><span>Amount</span><span>Status</span><span>Actions</span>
+              <span>Payment</span><span>Budget</span><span>Amount</span><span>Status</span><span>Held since</span><span>Actions</span>
             </div>
             {reservations.map((item) => (
               <div className="table-row reservation-row" key={item.id}>
-                <div>
-                  <strong>{item.requestKey}</strong>
-                  <p>{formatDateTime(item.reservedAt)}</p>
-                </div>
                 <div>
                   <strong>{item.purpose}</strong>
                   <p>{item.recipientName}</p>
@@ -130,6 +126,7 @@ export default function ReservationsPage() {
                 <span>{item.allocationName}</span>
                 <strong className="mono-amount">{formatMoney(item.amount, item.assetDecimals, item.assetCode)}</strong>
                 <StatusPill status={item.status} />
+                <span className="date-cell">{formatDateTime(item.reservedAt)}</span>
                 <div className="action-row compact-actions">
                   {item.status === "reserved" && (
                     <>
@@ -174,7 +171,7 @@ export default function ReservationsPage() {
           <div className="empty-state">
             <CalendarClock size={24} aria-hidden="true" />
             <strong>No payment holds</strong>
-            <p>{filter === "all" ? "When an approved payment is waiting to be sent, it will show here." : "No holds match this choice."}</p>
+            <p>{filter === "all" ? "When money is set aside for a payment, it will show here." : "No holds match this choice."}</p>
           </div>
         )}
       </section>
