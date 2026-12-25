@@ -180,3 +180,33 @@ test("two payments to the same payee are never completed by one answer", () => {
   const reading = readInstruction(["Pay Pixel Hub 200 USDC for Alpha and pay Pixel Hub 50 USDC for the Beta logo"], directory);
   assert.ok(reading.kind === "question" && reading.restart, show(reading));
 });
+
+test("a misspelt payee or budget is confirmed before anything is paid", async () => {
+  const rules = new InstructionReader(null);
+  const read = async (...messages: string[]) => (await rules.read(messages, directory)).reading;
+  const typo = "Pay 5 usdc to dev freelance for beta code fixes and pay 15 usdc to pivel hub for alphs frontend redirection";
+  const right = [["dev", 5n, "development", "beta"], ["pixel", 15n, "development", "alpha"]];
+  const asked = await read(typo);
+  assert.equal(question(asked), 'Did you mean Pixel Hub and Project Alpha? Reply "yes" to continue.');
+  assert.ok(asked.kind === "question" && !asked.restart);
+  for (const yes of ["yes", "Yes please", "ok", "Pixel Hub, Project Alpha"]) assert.deepEqual(summary(await read(typo, yes)), right, yes);
+  assert.deepEqual(summary(await read(typo, typo.replace("pivel", "pixel").replace("alphs", "alpha"))), right);
+  assert.match(question(await read(typo, "maybe")), /Did you mean/);
+  assert.match(question(await read(typo, "no")), /nothing was paid/);
+  assert.match(question(await read(typo, "yes but only 10")), /Did you mean/);
+
+  const cases: Array<[string, RegExp]> = [
+    ["Pay pixle hub 5 USDC for the logo", /Pixel Hub\?/], ["Pay devfreelanc 5 USDC for code", /Dev Freelance\?/],
+    ["Pay pixel 5 USDC for the logo", /Pixel Hub\?/], ["Pay Dev Freelance 5 USDC for the alpa website", /Project Alpha\?/],
+    ["Pay Dev Freelance 5 USDC for the Alpha website and Pixel Hub 5 USDC for the alpah logo", /Project Alpha\?/],
+  ];
+  for (const [text, expectedQuestion] of cases) assert.match(question(await read(text)), expectedQuestion, text);
+});
+
+test("ordinary words are not mistaken for misspelt names", async () => {
+  const rules = new InstructionReader(null);
+  for (const text of [
+    "Pay Dev Freelance 5 USDC for the best meta website", "Pay Pixel Hub 5 USDC for the Beta logo",
+    "Pay Cloud Stack 5 USDC for the move to cloud hosting", "Pay Dev Freelance 5 USDC for the full stack app",
+  ]) assert.equal((await rules.read([text], directory)).reading.kind, "payments", text);
+});

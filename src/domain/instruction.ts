@@ -51,7 +51,7 @@ const CATEGORY_WORDS: Record<string, readonly string[]> = {
   payroll: ["salary", "salaries", "wages", "wage", "payroll", "benefits"],
 };
 /** Words shared by many budget names, so they cannot identify one on their own. */
-const GENERIC_BUDGET_WORDS = new Set(["project", "budget", "reserve", "fund", "team", "the"]);
+export const GENERIC_BUDGET_WORDS = new Set(["project", "budget", "reserve", "fund", "team", "the"]);
 const NUMBER = String.raw`\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?`;
 
 function normalize(value: string): string {
@@ -73,7 +73,7 @@ function list(names: readonly string[]): string {
 }
 
 /** Amounts marked with the currency win; a bare number counts only when nothing is marked. */
-function findAmounts(text: string, directory: Directory): bigint[] {
+export function findAmounts(text: string, directory: Directory): bigint[] {
   const code = directory.assetCode.toLowerCase();
   const marked = [...text.matchAll(new RegExp(String.raw`\$\s?(${NUMBER})|(?<![\w.])(${NUMBER})\s*(?:${code}|usd|dollars?)\b`, "gi"))]
     .map((match) => match[1] ?? match[2] ?? "");
@@ -84,11 +84,11 @@ function findAmounts(text: string, directory: Directory): bigint[] {
   return [...new Set(amounts)];
 }
 
-function findRecipients(text: string, directory: Directory): Directory["recipients"] {
+export function findRecipients(text: string, directory: Directory): Directory["recipients"] {
   return directory.recipients.filter((item) => has(text, item.name));
 }
 
-function findBudgets(text: string, directory: Directory): Directory["budgets"] {
+export function findBudgets(text: string, directory: Directory): Directory["budgets"] {
   const exact = directory.budgets.filter((item) => has(text, item.name));
   if (exact.length > 0) return exact;
   return directory.budgets.filter((item) => item.name.split(/\s+/)
@@ -202,7 +202,7 @@ function draft(text: string, directory: Directory, answers: readonly Answer[] = 
 }
 
 /** Splits "pay A 5 for X and B 3 for Y" so that every part names its own payee. */
-function split(text: string, directory: Directory): string[] {
+export function split(text: string, directory: Directory): string[] {
   const parts: string[] = [];
   for (const piece of text.split(/\s*(?:;|\n|,\s*(?:and\s+)?(?!\d{3})|\band\b)\s*/i).filter((item) => item.trim())) {
     if (parts.length === 0 || findRecipients(piece, directory).length > 0) parts.push(piece.trim());
@@ -299,7 +299,7 @@ export function checkModelReading(
   for (const payment of payments) {
     const recipient = directory.recipients.find((item) => normalize(item.name) === normalize(payment.recipient ?? ""));
     if (!recipient || !has(text, recipient.name)) {
-      return ask(`Who should I pay? Approved payees are ${list(directory.recipients.map((item) => item.name))}.`);
+      return ask(`${payments.length > 1 && payment.amount ? `Who should get the ${payment.amount} ${directory.assetCode}?` : "Who should I pay?"} Approved payees are ${list(directory.recipients.map((item) => item.name))}.`);
     }
     const givenAmount = answered(recipient.id, answers, (item) => findAmounts(item, directory));
     const amount = givenAmount ?? (/^\d+(\.\d+)?$/.test(payment.amount ?? "") ? toBaseUnits(payment.amount ?? "", directory.assetDecimals) : null);

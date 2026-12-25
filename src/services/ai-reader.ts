@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { checkModelReading, readInstruction, splitAnswers, type Directory, type InstructionReading } from "../domain/instruction.js";
+import { checkSpelling } from "../domain/spelling.js";
 import { normalizeWording } from "../domain/wording.js";
 
 export interface AiProvider {
@@ -47,7 +48,9 @@ export class InstructionReader {
   }
 
   async read(original: readonly string[], directory: Directory): Promise<ReadResult> {
-    const messages = original.map((message) => normalizeWording(message, directory));
+    const spelling = checkSpelling(original.map((message) => normalizeWording(message, directory)), directory);
+    if (spelling.kind === "question") return { reading: spelling, reader: "built_in" };
+    const { messages } = spelling;
     if (this.provider) {
       try {
         return { reading: checkModelReading(messages, await this.ask(this.provider, messages, directory), directory), reader: "model" };
