@@ -47,6 +47,14 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npm run web:build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: asgard-web
+          path: |
+            web/.next
+            !web/.next/cache
+          include-hidden-files: true
+          retention-days: 3
       - run: npm run integration:test
 
   contract:
