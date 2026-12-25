@@ -11,7 +11,15 @@ A company with 9,000 USDC does not always have 9,000 USDC to spend. Some of it i
 
 ### Check it on-chain
 
-**Payments made in the live app.** All test USDC on Stellar Testnet, on 25 December 2026, from [the previous contract](https://stellar.expert/explorer/testnet/contract/CAMWGQVJHKFETDF77JL4MP3L2H7MPDCPF6OLK2JAVHTT4NA4Y2T277TP):
+Everything below is test USDC on Stellar Testnet, on 25 December 2026.
+
+**On the current contract, in the live app:**
+
+- The manager [unlocked 1,500 USDC of Project Alpha's backup amount](https://stellar.expert/explorer/testnet/tx/ec1016fdf376760d463953b92cbc927aed43aed85792d3a3c09d1c1bb6f3c69a), then [locked it again](https://stellar.expert/explorer/testnet/tx/9a268f2e1187394fa860ee516f6c1e6c670baf37cde6a498f87d68f0af068e56).
+- The manager signed the agent's limits for [Project Alpha](https://stellar.expert/explorer/testnet/tx/8df4459c146da69e07f48c7803d83179b99b1d18d945e1e51414aa05b6b60e19) and [Project Beta](https://stellar.expert/explorer/testnet/tx/792f9c3f290bcee2161ce76714565b615c06b153352f00ab0392ffde026016e8): up to 500 USDC per payment and 7,000 in total for each.
+- From one written instruction, the agent paid [200 USDC to Pixel Hub from Project Alpha](https://stellar.expert/explorer/testnet/tx/ddc1f29eb2a8241c75a02b8bd0f3881c4b237c949ccff4dfdfca11d62687138a) and [50 USDC to Dev Freelance from Project Beta](https://stellar.expert/explorer/testnet/tx/fb7f684e4d03a53048dd9e427c5dd1dafb914d9c354b8735d20e9bca88f71471).
+
+**Earlier payments in the live app,** from [the previous contract](https://stellar.expert/explorer/testnet/contract/CAMWGQVJHKFETDF77JL4MP3L2H7MPDCPF6OLK2JAVHTT4NA4Y2T277TP):
 
 | USDC | Budget | Paid to | Payment | Who allowed it |
 | ---: | --- | --- | --- | --- |
