@@ -12,7 +12,7 @@ const stages = [
 const paid = ["120", "85", "2,000", "40"];
 
 /** How far the page scrolls, in pixels, while the side cards tuck in behind the main one. */
-const TUCK_DISTANCE = 300;
+const TUCK_DISTANCE = 220;
 
 /** Two cards fan out from behind the main card, and tuck back in as the page scrolls. */
 export function HeroFan({ children }: { children: React.ReactNode }) {

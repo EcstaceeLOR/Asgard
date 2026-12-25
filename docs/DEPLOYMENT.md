@@ -69,7 +69,7 @@ npm run contract:deploy
 
 The deployment script builds the pinned WASM, uploads and deploys it, initializes the contract, enables the signer as approver and settlement operator, mirrors allocations, policies, recipients, and categories from PostgreSQL, and records the deployed contract and asset contract IDs in the database. It prints public deployment evidence only: contract ID, WASM hash, transaction hashes, ledger values, and explorer URLs.
 
-To fund the newly deployed treasury during the same run, set `TREASURY_DEPOSIT_AMOUNT` in asset base units. The signer must already hold that asset. A new installation can start with the placeholder `SOROBAN_CONTRACT_ID` from `.env.example`. A deployment will refuse to replace a contract that exists on the network unless `FORCE_REDEPLOY=1` is explicitly set.
+To fund the newly deployed treasury during the same run, set `TREASURY_DEPOSIT_AMOUNT` in asset base units. The signer must already hold that asset. For a new installation, set `SOROBAN_CONTRACT_ID` to the placeholder used in [`deployment.yml`](../.github/workflows/deployment.yml) until you have your own. A deployment will refuse to replace a contract that exists on the network unless `FORCE_REDEPLOY=1` is explicitly set.
 
 After deployment, set the printed contract ID as `SOROBAN_CONTRACT_ID` in the API runtime.
 

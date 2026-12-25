@@ -46,8 +46,8 @@ const scenes = [
       <>
         <p className="sc-caption">Limit signed by the financial manager</p>
         <p className="sc-number">500 <small>USDC a payment</small></p>
-        <p className="sc-row sc-in" style={{ animationDelay: "0.8s" }}><Check size={16} strokeWidth={3} aria-hidden="true" />Cloud Stack, 85 USDC <strong>Paid</strong></p>
-        <p className="sc-row sc-wait sc-in" style={{ animationDelay: "1.9s" }}><Wallet size={16} aria-hidden="true" />Pixel Hub, 900 USDC <strong>Needs approval</strong></p>
+        <p className="sc-row sc-in" style={{ animationDelay: "0.8s" }}><Check size={16} strokeWidth={3} aria-hidden="true" />Cloud Stack, 85 <strong>Paid</strong></p>
+        <p className="sc-row sc-wait sc-in" style={{ animationDelay: "1.9s" }}><Wallet size={16} aria-hidden="true" />Pixel Hub, 900 <strong>Needs approval</strong></p>
       </>
     ),
   },
