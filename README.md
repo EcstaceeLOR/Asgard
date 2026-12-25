@@ -44,7 +44,9 @@ One earlier payment, [1 USDC from Project Alpha](https://stellar.expert/explorer
 
 This was moving our own test funds, not a customer payment. The current contract can be upgraded in place, so it should not be needed again.
 
-**Test run of the current contract's code.** Made through the Asgard API on Stellar Testnet, on [a test copy of the contract](https://stellar.expert/explorer/testnet/contract/CC4YQGNZUNBJM5AA2QLX5LYZJXZW65VFZJJKHII5VLPQQN37XK4JE6EH) running the same code:
+**Upgrades signed by the manager.** On December 25, 2026 the manager's wallet signed [the upgrade that lets them add and remove budgets and payees](https://stellar.expert/explorer/testnet/tx/f46f1258f8989d25a1dceb71fc16b332b17a76c43a25f89fde84eaa2a90562bb), then [the one that stops budgets taking money from each other](https://stellar.expert/explorer/testnet/tx/51107178ab361a74fb40a7d52bdffd65b2cb0d6dbb508e9843b981089764d48d). The budgets and funds stayed in place.
+
+**Test run on a separate contract.** Made through the Asgard API on Stellar Testnet, on [a test copy of the contract](https://stellar.expert/explorer/testnet/contract/CC4YQGNZUNBJM5AA2QLX5LYZJXZW65VFZJJKHII5VLPQQN37XK4JE6EH) that ran the code from before those two upgrades:
 
 - [A payment approved by the manager's wallet](https://stellar.expert/explorer/testnet/tx/e5dcb7865cebe61958964a09644349a1ed0aab25fa2fa861248815288c7eb8d5), and [the payment being sent](https://stellar.expert/explorer/testnet/tx/e786f9a2c838d2635f2bac1287d8ee41f7a254babfb96ab73c68a8b945220426)
 - [The manager signing a spending limit for the agent](https://stellar.expert/explorer/testnet/tx/77e667a6a796702f0310edcf9ede47b19eb652fdfb399e8c2873a2d1de9faefd), and [the agent paying within it](https://stellar.expert/explorer/testnet/tx/2efdf72e95fc54ac2a85961267ae86693049384a226dce661a17ecf19cea2b6c)
