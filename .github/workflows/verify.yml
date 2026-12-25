@@ -53,3 +53,7 @@ jobs:
       - run: npm run integration:test
       - run: cargo test -p asgard-treasury --locked
       - run: cargo build -p asgard-treasury --target wasm32v1-none --release --locked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: asgard-treasury-wasm
+          path: target/wasm32v1-none/release/asgard_treasury.wasm
