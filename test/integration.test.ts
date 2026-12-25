@@ -501,6 +501,16 @@ test("live Stellar flow: only the manager's wallet approves, and the agent pays 
   assert.match((await outcome(manager, "Pay Dev Freelance 2 USDC for Alpha hosting"))?.explanation ?? "", /left to spend/);
   assert.match((await outcome({ actor: ids.requester }, "Pay Dev Freelance 1 USDC for Alpha hosting"))?.explanation ?? "", /own instructions/);
   success(await sign({ type: "revoke_mandate", allocationId: ids.alpha }));
+
+  // 3. One limit for any budget lets the agent pay from the budget Asgard picks.
+  const general = { type: "grant_mandate", allocationId: null, scope: "manager", maxPayment: amount(1), totalLimit: amount(1), expiresAt: new Date(Date.now() + 3_600_000).toISOString() };
+  const wide = success(await sign(general));
+  context.diagnostic(`Limit for any budget ${wide.transactionHash}`);
+  const beta = await outcome(manager, "Pay Dev Freelance 1 USDC for the Beta website");
+  assert.equal(beta?.outcome, "paid", JSON.stringify(beta));
+  assert.equal(beta?.budget, "Project Beta");
+  context.diagnostic(`Agent payment from the chosen budget ${beta?.explorerUrl}`);
+  success(await sign({ type: "revoke_mandate", allocationId: null }));
   assert.equal((await outcome(manager, "Pay Dev Freelance 1 USDC for Alpha hosting"))?.outcome, "needs_approval");
 
   const result = await createReconciliationWorker(pool, config.sorobanRpcUrl, config.sorobanContractId).runOnce();

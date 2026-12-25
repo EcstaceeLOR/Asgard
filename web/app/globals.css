@@ -235,15 +235,15 @@ svg {
 
 .brand-copy strong {
   display: block;
-  font-size: 20px;
+  font-size: 27px;
   font-weight: 800;
-  letter-spacing: -0.035em;
-  line-height: 1.1;
+  letter-spacing: 0.03em;
+  line-height: 1.05;
   color: #fff;
 }
 
 .brand.compact .brand-copy strong {
-  font-size: 17px;
+  font-size: 22px;
 }
 
 .brand-copy span {
@@ -3506,7 +3506,7 @@ html { scroll-behavior: smooth; scroll-padding-top: 24px; }
 .lp-nav nav { display: flex; gap: 24px; margin-left: auto; }
 .lp-nav nav a { padding: 10px 0; color: #c9c4e4; font-size: 15px; }
 .lp-nav nav a:hover, .lp-footer a:hover { color: #fff; }
-.lp-brand { display: flex; align-items: center; gap: 11px; color: #fff; font-size: 21px; letter-spacing: -0.03em; }
+.lp-brand { display: flex; align-items: center; gap: 11px; color: #fff; font-size: 28px; letter-spacing: 0.03em; }
 
 .lp-hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); align-items: center; gap: clamp(32px, 5vw, 72px); padding: clamp(28px, 5vw, 68px) 0 clamp(48px, 7vw, 96px); }
 .lp-actions { display: flex; flex-wrap: wrap; gap: 12px; margin: 28px 0 16px; }

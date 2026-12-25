@@ -4,7 +4,7 @@ import type { Directory, PaymentDraft } from "../domain/instruction.js";
 import type { AllocationSelection } from "../domain/types.js";
 import type { SorobanSettlementAdapter } from "../stellar/types.js";
 import type { InstructionReader } from "./ai-reader.js";
-import type { MandateScope } from "./manager-actions.js";
+import { ANY_ALLOCATION, type MandateScope } from "./manager-actions.js";
 import type { PaymentRequestMutationResult, PaymentRequestService } from "./payment-requests.js";
 import type { SettlementService } from "./settlement.js";
 
@@ -26,7 +26,8 @@ export type AgentReply =
   | { kind: "result"; payments: AgentPaymentResult[]; reader: "model" | "built_in" };
 
 export interface AgentLimit {
-  allocationId: string;
+  /** Null when the limit covers whichever budget Asgard chooses. */
+  allocationId: string | null;
   scope: MandateScope;
   maxPayment: bigint;
   totalLimit: bigint;
@@ -126,14 +127,16 @@ export class AgentService {
     const existing = await this.settlements.get(actorId, paymentRequest.id);
     if (!existing) {
       if (!await this.adapter?.manager().catch(() => null)) return waiting("The agent has no signed spending limit.");
-      const limit = (await this.limits()).find((item) => item.allocationId === paymentRequest.allocationId);
-      if (!limit) return waiting(`The agent has no signed spending limit for ${budget}.`);
-      if (!limit.active) return waiting(`The agent's spending limit for ${budget} has ended or is used up.`);
+      const limits = await this.limits();
+      // Same order as the contract: a budget's own limit first, then the general one.
+      const limit = limits.find((item) => item.allocationId === paymentRequest.allocationId) ?? limits.find((item) => item.allocationId === null);
+      if (!limit) return waiting(`The agent has no signed spending limit that covers ${budget}.`);
+      if (!limit.active) return waiting(`The agent's spending limit covering ${budget} has ended or is used up.`);
       if (limit.scope === "manager" && workspace.role !== "admin") {
         return waiting("The agent's spending limit covers only the financial manager's own instructions.");
       }
       if (paymentRequest.amount > limit.maxPayment) return waiting("This is above the agent's limit for one payment.");
-      if (paymentRequest.amount > limit.totalLimit - limit.spent) return waiting(`This is more than the agent has left to spend from ${budget}.`);
+      if (paymentRequest.amount > limit.totalLimit - limit.spent) return waiting(`This is more than the agent has left to spend under its limit.`);
       if (!await this.settlements.payUnderMandate(paymentRequest.id)) return waiting("The contract did not let the agent make this payment.");
     }
     const settlement = existing ?? await this.settlements.get(actorId, paymentRequest.id);
@@ -147,11 +150,11 @@ export class AgentService {
   private async limits(): Promise<AgentLimit[]> {
     const { adapter } = this;
     if (!adapter) return [];
-    const rows = await this.pool.query<{ allocation_id: string; soroban_allocation_id: number; scope: MandateScope; transaction_hash: string }>(`
-      SELECT m.allocation_id, a.soroban_allocation_id, m.scope, m.transaction_hash
-      FROM agent_mandates m JOIN allocations a ON a.id = m.allocation_id
-      WHERE a.soroban_allocation_id IS NOT NULL ORDER BY a.name
-    `);
+    const rows = await this.pool.query<{ allocation_id: string | null; soroban_allocation_id: number; scope: MandateScope; transaction_hash: string }>(`
+      SELECT m.allocation_id, COALESCE(a.soroban_allocation_id, $1) AS soroban_allocation_id, m.scope, m.transaction_hash
+      FROM agent_mandates m LEFT JOIN allocations a ON a.id = m.allocation_id
+      WHERE m.allocation_id IS NULL OR a.soroban_allocation_id IS NOT NULL ORDER BY a.name NULLS FIRST
+    `, [ANY_ALLOCATION]);
     const limits = await Promise.all(rows.rows.map(async (row): Promise<AgentLimit | null> => {
       const mandate = await adapter.mandate(row.soroban_allocation_id);
       if (!mandate || mandate.agent !== adapter.signerPublicKey()) return null;

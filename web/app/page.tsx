@@ -45,7 +45,7 @@ export default function HomePage() {
       <header className="lp-nav">
         <Link href="/" className="lp-brand" aria-label="Asgard home">
           <AsgardMark size={40} />
-          <strong>Asgard</strong>
+          <strong>ASGARD</strong>
         </Link>
         <nav aria-label="On this page">
           <a href="#how-it-works">How it works</a>
@@ -66,7 +66,7 @@ export default function HomePage() {
             </p>
             <div className="lp-actions">
               <Link href="/dashboard" className="btn btn-primary btn-large">
-                Open the live demo <ArrowRight size={17} aria-hidden="true" />
+                Enter the workspace <ArrowRight size={17} aria-hidden="true" />
               </Link>
               <a href="#how-it-works" className="btn btn-secondary btn-large">See how it works</a>
             </div>

@@ -22,7 +22,7 @@ export function AgentLimits({ status, overview, onChanged }: { status: AgentStat
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const isManager = role === "admin";
-  const chosen = overview.allocations.find((item) => item.id === allocationId)?.name;
+  const chosen = overview.allocations.find((item) => item.id === allocationId)?.name ?? "any budget";
 
   async function run(work: () => Promise<unknown>, done: string) {
     setBusy(true);
@@ -42,7 +42,7 @@ export function AgentLimits({ status, overview, onChanged }: { status: AgentStat
   function grant(event: FormEvent) {
     event.preventDefault();
     void run(() => signManagerAction({
-      type: "grant_mandate", allocationId, scope,
+      type: "grant_mandate", allocationId: allocationId || null, scope,
       maxPayment: parseMoneyInput(each, decimals), totalLimit: parseMoneyInput(total, decimals),
       expiresAt: new Date(`${until}T23:59:59`).toISOString(),
     }), `Limit signed. The agent can now pay from ${chosen} within it.`);
@@ -62,8 +62,8 @@ export function AgentLimits({ status, overview, onChanged }: { status: AgentStat
       {status.limits.map((limit) => {
         const budget = overview.allocations.find((item) => item.id === limit.allocationId);
         return (
-          <div className="agent-limit" key={limit.allocationId}>
-            <h3>{budget?.name ?? "Budget"}{!limit.active && " (ended)"}</h3>
+          <div className="agent-limit" key={limit.allocationId ?? "any"}>
+            <h3>{limit.allocationId ? budget?.name ?? "Budget" : "Any budget Asgard chooses"}{!limit.active && " (ended)"}</h3>
             <p>Up to {formatMoney(limit.maxPayment, decimals, code)} each, {formatMoney(limit.totalLimit, decimals, code)} in total</p>
             <progress max={100} value={Number(BigInt(limit.spent) * 100n / BigInt(limit.totalLimit))} aria-label="Share of the limit used" />
             <p>{formatMoney(limit.spent, decimals, code)} used · until {formatDate(limit.expiresAt)} · {limit.scope === "members" ? "for anyone in the workspace" : "for the manager only"}</p>
@@ -80,10 +80,10 @@ export function AgentLimits({ status, overview, onChanged }: { status: AgentStat
       {isManager && status.walletSigning && (
         <form className="agent-grant" onSubmit={grant}>
           <h3>Set a limit</h3>
-          <label className="field"><span>Budget</span>
-            <select className="input" value={allocationId} onChange={(event) => setAllocationId(event.target.value)} required>
-              <option value="">Choose a budget</option>
-              {overview.allocations.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+          <label className="field"><span>Where it may pay from</span>
+            <select className="input" value={allocationId} onChange={(event) => setAllocationId(event.target.value)}>
+              <option value="">Any budget Asgard chooses</option>
+              {overview.allocations.map((item) => <option key={item.id} value={item.id}>Only {item.name}</option>)}
             </select>
           </label>
           <div className="agent-pair">
@@ -104,9 +104,9 @@ export function AgentLimits({ status, overview, onChanged }: { status: AgentStat
             </select>
           </label>
           <button type="submit" className="btn btn-primary btn-full" disabled={busy}>
-            {busy && <Loader2 size={15} className="spin" aria-hidden="true" />}{busy ? "Waiting for your wallet…" : chosen ? `Sign limit for ${chosen}` : "Sign limit with my wallet"}
+            {busy && <Loader2 size={15} className="spin" aria-hidden="true" />}{busy ? "Waiting for your wallet…" : `Sign limit for ${chosen}`}
           </button>
-          <p className="responsive-note">Signing a new limit replaces the old one for that budget and starts its total from zero.</p>
+          <p className="responsive-note">Each budget's own rules still apply, so payroll money stays protected. A limit for one budget is used before the general one. Signing again replaces the old limit and starts its total from zero.</p>
         </form>
       )}
       {message && <div className="success-banner" role="status"><Check size={16} aria-hidden="true" />{message}</div>}

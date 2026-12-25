@@ -33,7 +33,7 @@ Agencies, studios and other small teams that run several projects at once and pa
 
 You can also write an instruction, such as *"Pay Dev Freelance 2 USDC for the Project Alpha website"*. The agent finds the details, picks the budget, holds the money, and asks when something is missing.
 
-It can pay without a separate approval only inside a limit the financial manager has signed: one budget, a maximum per payment, a total, and an end date. The Soroban contract stores and enforces that limit (`grant_mandate` and `agent_pay` in [`contracts/treasury`](contracts/treasury/src/lib.rs)), so a confused or tricked agent cannot spend past it. Everything else waits for approval.
+It can pay without a separate approval only inside a limit the financial manager has signed: a maximum per payment, a total, and an end date. One limit can cover whichever budget Asgard chooses, or it can be tied to a single budget. Each budget's own rules still apply, so payroll stays protected. The Soroban contract stores and enforces that limit (`grant_mandate` and `agent_pay` in [`contracts/treasury`](contracts/treasury/src/lib.rs)), so a confused or tricked agent cannot spend past it. Everything else waits for approval.
 
 An AI model, when one is connected, only turns words into details. Asgard then checks that the payee and amount really appear in the message ([`src/domain/instruction.ts`](src/domain/instruction.ts)). The model never chooses the budget, approves a payment or holds a key.
 
