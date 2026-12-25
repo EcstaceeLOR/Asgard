@@ -10,7 +10,7 @@
 
 **Asgard makes sure every stablecoin payment comes out of the right budget.** You write *"Pay Dev Freelance 200 USDC for the Project Alpha website"*. Asgard finds the budget that should pay, puts the money on hold so nobody else can promise it, and pays on Stellar once the financial manager has agreed. A smart contract holds the money and refuses any payment that breaks the rules.
 
-It is for agencies, studios and small teams that run several projects and pay contractors in stablecoins. It runs on Stellar Testnet, and you can look around without signing in.
+It is for agencies, studios, NGOs and small teams that run several projects and pay people in stablecoins. It runs on Stellar Testnet, and you can look around without signing in.
 
 ![Asgard's home page. One request is checked against three budgets, and only Project Alpha fits](docs/images/landing.webp)
 
@@ -21,6 +21,24 @@ This wallet shows 9,000 USDC. Only 1,500 of it is free to spend.
 ![A 9,000 USDC balance: 4,000 is payroll, 2,500 is another client's project, 1,000 is already promised and 1,500 is free](docs/images/balance.webp)
 
 Teams keep that split in a spreadsheet, and a spreadsheet cannot stop a payment. So a supplier gets paid out of payroll, or two people promise the same 1,500.
+
+### What this looks like for an NGO
+
+*An example, not a real organization.* An NGO keeps 40,000 USDC in one wallet:
+
+| Money for | Amount | The donor's condition |
+| --- | ---: | --- |
+| Clean water | 30,000 | Only for drilling wells |
+| School meals | 2,000 | Only for food and delivery |
+| Staff salaries | 8,000 | Only for salaries |
+
+The school meals truck breaks down, and the repair costs 5,000. The meals money cannot cover it, but the wallet shows 40,000, so a worried coordinator pays. Nobody stole anything. Still, at least 3,000 of the well money is gone.
+
+Months later the water donor asks for a report. The NGO has broken the grant's conditions. It may have to pay the money back or lose the next grant, and a village waits longer for its well.
+
+**With Asgard,** each grant is its own budget. The coordinator asks for 5,000 from School meals, and Asgard refuses because only 2,000 is there. The well money is never touched. The NGO finds out before the money leaves, while it can still ask a donor for help. When the report is due, every payment is already listed under the grant that paid for it, with a Stellar transaction to prove it.
+
+Businesses face the same problem. An agency that covers one client's costs with another client's deposit, or with payroll, finds the gap only when that money is due.
 
 ## How Asgard solves it
 
@@ -182,6 +200,16 @@ Every pull request and version tag also [deploys Asgard from scratch on Testnet]
 - **The AI is on a free Gemini plan.** When it is busy, built-in rules take over and need plainer wording. Google may use messages, and the names of payees, budgets and spending types, to improve its products.
 - **If the network fails while a payment is being sent,** it can stay "not confirmed". The money stays on hold until someone checks it.
 - **One organization per installation.** Anyone can view balances and payment history without signing in.
+
+## The Sustainable Development Goals it supports
+
+| Goal | How Asgard helps |
+| --- | --- |
+| **[16: Peace, justice and strong institutions](https://sdgs.un.org/goals/goal16)** (targets 16.5 and 16.6) | Money set aside for one purpose cannot quietly be spent on another. Every payment has an approval or a signed limit behind it, and a public record that anyone can check. |
+| **[17: Partnerships for the goals](https://sdgs.un.org/goals/goal17)** (target 17.3) | Donors can see which grant paid for what. That makes it easier to trust an organization with more funding. |
+| **[8: Decent work and economic growth](https://sdgs.un.org/goals/goal8)** (target 8.3) | Small organizations get spending controls without a finance department. Payroll stays in its own budget, so other bills cannot use up salaries. |
+
+Asgard is an early version, so this is what it is built to support, not impact we have measured.
 
 ## License
 
