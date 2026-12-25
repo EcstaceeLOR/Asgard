@@ -23,6 +23,7 @@ import {
   formatNumber,
   networkLabel,
 } from "../../lib/api";
+import { shareUsed } from "../../lib/share";
 import { useWorkspace } from "../../lib/workspace";
 import { AppShell } from "../navigation";
 import { ErrorPanel, Header, LoadingPanel, StatusPill } from "../components";
@@ -209,12 +210,12 @@ export default function ReportsPage() {
               {overview.allocations.map((allocation) => {
                 const limit = asBigInt(allocation.limitAmount);
                 const committed = asBigInt(allocation.reservedAmount) + asBigInt(allocation.spentAmount);
-                const percent = limit > 0n ? Math.min(100, Number((committed * 100n) / limit)) : 0;
+                const share = shareUsed(committed, limit);
                 return (
                   <div className="table-row report-row" key={allocation.id}>
                     <div>
                       <strong>{allocation.name}</strong>
-                      <p>{percent}% used · {allocation.status}</p>
+                      <p>{share.label} used · {allocation.status}</p>
                     </div>
                     <span>{formatMoney(allocation.limitAmount, asset.decimals, asset.code)}</span>
                     <span style={{ color: "var(--mint)" }}>{formatMoney(allocationAvailable(allocation), asset.decimals, asset.code)}</span>

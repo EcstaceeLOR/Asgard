@@ -29,6 +29,7 @@ import {
   networkLabel,
 } from "../lib/api";
 import { AskAsgard } from "./agent/ask";
+import { shareUsed } from "../lib/share";
 import { useWorkspace, WalletControl } from "../lib/workspace";
 import { AppShell, NotificationLink, SearchButton } from "./navigation";
 
@@ -155,7 +156,7 @@ export function StatusPill({ status }: { status: string }) {
 function AllocationCard({ allocation, code, decimals }: { allocation: Allocation; code: string; decimals: number }) {
   const limit = asBigInt(allocation.limitAmount);
   const committed = asBigInt(allocation.reservedAmount) + asBigInt(allocation.spentAmount);
-  const percentage = limit > 0n ? Math.min(100, Number((committed * 100n) / limit)) : 0;
+  const share = shareUsed(committed, limit);
   return (
     <Link href={`/allocations?id=${allocation.id}`} className="allocation-row">
       <div className="allocation-icon"><FolderKanban size={19} aria-hidden="true" /></div>
@@ -166,11 +167,11 @@ function AllocationCard({ allocation, code, decimals }: { allocation: Allocation
       <div className="allocation-amount">
         <strong>{formatMoney(limit, decimals, code)}</strong>
         <span>{formatMoney(allocationAvailable(allocation), decimals, code)} left to spend</span>
-        <div className="progress" aria-label={`${percentage}% used`}>
-          <span style={{ width: `${percentage}%` }} />
+        <div className="progress" aria-label={`${share.label} used`}>
+          <span style={{ width: share.width }} />
         </div>
         <div className="progress-label">
-          <span>{percentage}% used</span>
+          <span>{formatMoney(committed, decimals, code)} used · {share.label}</span>
           <ArrowUpRight size={13} aria-hidden="true" />
         </div>
       </div>
