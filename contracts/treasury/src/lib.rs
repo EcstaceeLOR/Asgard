@@ -235,6 +235,11 @@ pub struct MandateGranted {
 }
 
 #[contractevent]
+pub struct ContractUpgraded {
+    pub wasm_hash: BytesN<32>,
+}
+
+#[contractevent]
 pub struct BackupAmountSet {
     #[topic]
     pub allocation_id: u32,
@@ -315,6 +320,16 @@ impl TreasuryContract {
         }
         env.storage().instance().set(&DataKey::Manager, &manager);
         ManagerUpdated { manager }.publish(&env);
+        Ok(())
+    }
+
+    /// Replaces the contract's code and keeps its funds and records. Only the financial manager
+    /// can do this, because new code could change every rule in here.
+    pub fn upgrade(env: Env, manager: Address, wasm_hash: BytesN<32>) -> Result<(), Error> {
+        Self::require_manager(&env, &manager)?;
+        env.deployer()
+            .update_current_contract_wasm(wasm_hash.clone());
+        ContractUpgraded { wasm_hash }.publish(&env);
         Ok(())
     }
 
@@ -1214,6 +1229,19 @@ mod test {
             )
             .unwrap_err();
         assert_eq!(error, Ok(Error::InsufficientAvailableFunds));
+    }
+
+    #[test]
+    fn nobody_but_the_manager_can_upgrade_the_contract() {
+        let (env, client, admin, _requester, approver, _recipient) = setup();
+        let code = BytesN::from_array(&env, &[7; 32]);
+        let before_manager = client.try_upgrade(&admin, &code).unwrap_err();
+        assert_eq!(before_manager, Ok(Error::Unauthorized));
+        client.set_manager(&admin, &Address::generate(&env));
+        for caller in [&admin, &approver] {
+            let refused = client.try_upgrade(caller, &code).unwrap_err();
+            assert_eq!(refused, Ok(Error::Unauthorized));
+        }
     }
 
     #[test]
