@@ -7,14 +7,15 @@ Asgard helps small businesses that pay in stablecoins spend from the right budge
 A company with 9,000 USDC does not always have 9,000 USDC to spend. Some of it is payroll. Some belongs to another client's project. Some is already promised. Asgard keeps those apart.
 
 - **Live app:** https://asgard-flax.vercel.app (Stellar Testnet)
-- **Treasury contract:** [`CAMWGQVJHKFETDF77JL4MP3L2H7MPDCPF6OLK2JAVHTT4NA4Y2T277TP`](https://stellar.expert/explorer/testnet/contract/CAMWGQVJHKFETDF77JL4MP3L2H7MPDCPF6OLK2JAVHTT4NA4Y2T277TP)
+- **Treasury contract:** [`CA4IIB4EIYXCHWLMFLMYHYJBPUWVU7VJSMDVNIXNR2GUDLCBY42GH42R`](https://stellar.expert/explorer/testnet/contract/CA4IIB4EIYXCHWLMFLMYHYJBPUWVU7VJSMDVNIXNR2GUDLCBY42GH42R)
 
 ### Check it on-chain
 
-Made through the Asgard API on Stellar Testnet, on [a test copy of the contract](https://stellar.expert/explorer/testnet/contract/CD5X6XLBOWMRNZPWMM2STSNPGA4TND2PNCBDYVP6CWDLHBSANXTDALTR) running the same code:
+Made through the Asgard API on Stellar Testnet, on [a test copy of the contract](https://stellar.expert/explorer/testnet/contract/CC4YQGNZUNBJM5AA2QLX5LYZJXZW65VFZJJKHII5VLPQQN37XK4JE6EH) running the same code:
 
-- [A payment approved by the manager's wallet](https://stellar.expert/explorer/testnet/tx/c90e5e0fe2c2b8e0eb4aaa65768fcc18f43d83196472b91e39fbe6ff9a47e8ce), and [the payment being sent](https://stellar.expert/explorer/testnet/tx/1e32db189c8c8dabbb53a6aef7717e7b03a8e3ecc1b9c107a10a00fe8951190d)
-- [The manager signing a spending limit for the agent](https://stellar.expert/explorer/testnet/tx/2b13178f0c0eb66e5af2669c7db77d95ad80a0d8aafd8a7446a71b6e54ae5352), and [the agent paying within it](https://stellar.expert/explorer/testnet/tx/6fb81ea2aa25e6b64aeb73592043961cbe8ce16ce8e7ed163b7a3bf9f8b05565)
+- [A payment approved by the manager's wallet](https://stellar.expert/explorer/testnet/tx/e5dcb7865cebe61958964a09644349a1ed0aab25fa2fa861248815288c7eb8d5), and [the payment being sent](https://stellar.expert/explorer/testnet/tx/e786f9a2c838d2635f2bac1287d8ee41f7a254babfb96ab73c68a8b945220426)
+- [The manager signing a spending limit for the agent](https://stellar.expert/explorer/testnet/tx/77e667a6a796702f0310edcf9ede47b19eb652fdfb399e8c2873a2d1de9faefd), and [the agent paying within it](https://stellar.expert/explorer/testnet/tx/2efdf72e95fc54ac2a85961267ae86693049384a226dce661a17ecf19cea2b6c)
+- [The manager unlocking part of a budget's backup amount](https://stellar.expert/explorer/testnet/tx/75a0fbd2b219ae1426d478d28dc1c9a3249534c37226caf9b1f08ee02a4b3acd)
 
 ## Who it is for
 
@@ -28,6 +29,10 @@ Agencies, studios and other small teams that run several projects at once and pa
 4. **Approve.** Each organization has one admin, its financial manager. They approve by signing with their own Stellar wallet, and the contract accepts nobody else.
 5. **Pay.** The contract checks its own copy of the rules and sends the funds.
 6. **Record.** Balances update from the hold itself, and the payment links to its Stellar transactions.
+
+### Backup amounts
+
+Part of each budget can be locked so that no payment can use it, approved or not. Only the financial manager can change that amount, on the Budgets page, by giving a reason and signing with their wallet. The contract checks the signature (`set_backup_amount`), and the change appears in the history.
 
 ### The payment agent
 

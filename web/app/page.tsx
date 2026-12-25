@@ -34,7 +34,7 @@ const refusals = [
 ];
 
 const proof = [
-  { title: "The contract that holds the funds", text: "It keeps its own copy of every budget limit and refuses payments that break one.", href: `${explorer}/contract/CAMWGQVJHKFETDF77JL4MP3L2H7MPDCPF6OLK2JAVHTT4NA4Y2T277TP` },
+  { title: "The contract that holds the funds", text: "It keeps its own copy of every budget limit and refuses payments that break one.", href: `${explorer}/contract/CA4IIB4EIYXCHWLMFLMYHYJBPUWVU7VJSMDVNIXNR2GUDLCBY42GH42R` },
   { title: "A payment the manager approved", text: "Signed with the manager's own wallet, on a test copy of the contract.", href: `${explorer}/tx/c90e5e0fe2c2b8e0eb4aaa65768fcc18f43d83196472b91e39fbe6ff9a47e8ce` },
   { title: "A payment the agent made", text: "Sent inside a limit the manager had signed, on the same test copy.", href: `${explorer}/tx/6fb81ea2aa25e6b64aeb73592043961cbe8ce16ce8e7ed163b7a3bf9f8b05565` },
 ];
