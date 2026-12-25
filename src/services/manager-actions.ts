@@ -11,11 +11,8 @@ export type MandateScope = "manager" | "members";
 
 export type ManagerAction =
   | { type: "approve_payment"; paymentRequestId: string }
-  | { type: "grant_mandate"; allocationId: string | null; maxPayment: bigint; totalLimit: bigint; expiresAt: Date; scope: MandateScope }
-  | { type: "revoke_mandate"; allocationId: string | null };
-
-/** The contract's ID for a limit that covers any budget. In the API this is a null allocationId. */
-export const ANY_ALLOCATION = 0;
+  | { type: "grant_mandate"; allocationId: string; maxPayment: bigint; totalLimit: bigint; expiresAt: Date; scope: MandateScope }
+  | { type: "revoke_mandate"; allocationId: string };
 
 export interface PreparedAction {
   actionId: string;
@@ -89,16 +86,16 @@ export class ManagerActionService {
       await this.pool.query(`
         INSERT INTO agent_mandates (allocation_id, scope, granted_by, transaction_hash)
         VALUES ($1, $2, $3, $4)
-        ON CONFLICT ((COALESCE(allocation_id, '00000000-0000-0000-0000-000000000000'::uuid))) DO UPDATE SET scope = EXCLUDED.scope, granted_by = EXCLUDED.granted_by,
+        ON CONFLICT (allocation_id) DO UPDATE SET scope = EXCLUDED.scope, granted_by = EXCLUDED.granted_by,
           transaction_hash = EXCLUDED.transaction_hash, granted_at = now()
       `, [action.allocationId, action.scope, actorId, transactionHash]);
     } else {
-      await this.pool.query("DELETE FROM agent_mandates WHERE allocation_id IS NOT DISTINCT FROM $1::uuid", [action.allocationId]);
+      await this.pool.query("DELETE FROM agent_mandates WHERE allocation_id = $1", [action.allocationId]);
     }
     await this.pool.query(`
       INSERT INTO audit_events (organization_id, entity_type, entity_id, event_type, actor_user_id, source, payload)
-      VALUES ($1, $2, $3, $4, $5, 'stellar', $6::jsonb)
-    `, [organizationId, action.allocationId ? "allocation" : "organization", action.allocationId ?? organizationId, action.type === "grant_mandate" ? "agent_limit_granted" : "agent_limit_revoked", actorId,
+      VALUES ($1, 'allocation', $2, $3, $4, 'stellar', $5::jsonb)
+    `, [organizationId, action.allocationId, action.type === "grant_mandate" ? "agent_limit_granted" : "agent_limit_revoked", actorId,
       JSON.stringify(action.type === "grant_mandate"
         ? { transactionHash, scope: action.scope, maxPayment: action.maxPayment.toString(), totalLimit: action.totalLimit.toString(), expiresAt: action.expiresAt }
         : { transactionHash })]);
@@ -118,7 +115,12 @@ export class ManagerActionService {
       return { method: "approve", requestId: requestIdBytes(action.paymentRequestId) };
     }
 
-    const allocationId = action.allocationId === null ? ANY_ALLOCATION : await this.contractAllocation(organizationId, action.allocationId);
+    const found = await this.pool.query<{ soroban_allocation_id: number | null }>(`
+      SELECT a.soroban_allocation_id FROM allocations a JOIN treasury_accounts t ON t.id = a.treasury_id
+      WHERE a.id = $1 AND t.organization_id = $2 AND a.status = 'active'
+    `, [action.allocationId, organizationId]);
+    const allocationId = found.rows[0]?.soroban_allocation_id;
+    if (allocationId === undefined || allocationId === null) throw new ApiError(404, "NOT_FOUND", "Budget was not found on Stellar");
     if (action.type === "revoke_mandate") return { method: "revoke_mandate", allocationId };
     if (action.maxPayment <= 0n || action.totalLimit < action.maxPayment) {
       throw new ApiError(400, "INVALID_INPUT", "The total must be at least as large as the limit for one payment");
@@ -129,16 +131,6 @@ export class ManagerActionService {
       maxPayment: action.maxPayment, totalLimit: action.totalLimit,
       expiresAt: BigInt(Math.floor(action.expiresAt.getTime() / 1000)),
     };
-  }
-
-  private async contractAllocation(organizationId: string, id: string): Promise<number> {
-    const found = await this.pool.query<{ soroban_allocation_id: number | null }>(`
-      SELECT a.soroban_allocation_id FROM allocations a JOIN treasury_accounts t ON t.id = a.treasury_id
-      WHERE a.id = $1 AND t.organization_id = $2 AND a.status = 'active'
-    `, [id, organizationId]);
-    const allocationId = found.rows[0]?.soroban_allocation_id;
-    if (allocationId === undefined || allocationId === null) throw new ApiError(404, "NOT_FOUND", "Budget was not found on Stellar");
-    return allocationId;
   }
 
   private async requireManager(actorId: string): Promise<{ adapter: SorobanSettlementAdapter; wallet: string; organizationId: string }> {

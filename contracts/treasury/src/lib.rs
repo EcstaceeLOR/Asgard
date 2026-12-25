@@ -267,9 +267,6 @@ enum DataKey {
     Mandate(u32),
 }
 
-/// Allocation IDs start at 1. A mandate granted for 0 covers any allocation without its own.
-const ANY_ALLOCATION: u32 = 0;
-
 #[contract]
 pub struct TreasuryContract;
 
@@ -317,8 +314,7 @@ impl TreasuryContract {
         Self::read_manager(&env)
     }
 
-    /// Lets `agent` pay without a separate approval, within these limits. The mandate covers one
-    /// allocation, or with ID 0 any allocation that has no mandate of its own.
+    /// Lets `agent` pay from one allocation without a separate approval, within these limits.
     /// Granting again replaces the previous mandate and starts its total from zero.
     pub fn grant_mandate(
         env: Env,
@@ -330,9 +326,7 @@ impl TreasuryContract {
         expires_at: u64,
     ) -> Result<(), Error> {
         Self::require_manager(&env, &manager)?;
-        if allocation_id != ANY_ALLOCATION {
-            Self::read_allocation(&env, allocation_id)?;
-        }
+        Self::read_allocation(&env, allocation_id)?;
         if max_payment <= 0 || total_limit < max_payment {
             return Err(Error::InvalidMandate);
         }
@@ -858,10 +852,7 @@ impl TreasuryContract {
         if now >= reservation.expires_at {
             return Err(Error::PaymentExpired);
         }
-        let mut key = DataKey::Mandate(reservation.allocation_id);
-        if !env.storage().persistent().has(&key) {
-            key = DataKey::Mandate(ANY_ALLOCATION);
-        }
+        let key = DataKey::Mandate(reservation.allocation_id);
         let mut mandate: Mandate = env
             .storage()
             .persistent()
@@ -1474,40 +1465,5 @@ mod test {
         client.approve(&manager, &over_each);
         client.settle(&admin, &over_each, &reference);
         assert_eq!(client.get_allocation(&1).spent, 201);
-    }
-
-    #[test]
-    fn a_mandate_for_any_allocation_gives_way_to_a_specific_one() {
-        let (env, client, admin, requester, _approver, recipient) = setup();
-        let manager = Address::generate(&env);
-        let agent = Address::generate(&env);
-        let reference = request_id(&env, 99);
-        client.set_manager(&admin, &manager);
-        client.grant_mandate(&manager, &0, &agent, &100, &150, &500);
-        let first = hold(&env, &client, &requester, &recipient, 1, 100);
-        client.agent_pay(&agent, &first, &reference);
-        assert_eq!(client.get_mandate(&0).unwrap().spent, 100);
-        assert_eq!(client.get_allocation(&1).spent, 100);
-
-        let over_total = hold(&env, &client, &requester, &recipient, 2, 51);
-        let exceeded = client
-            .try_agent_pay(&agent, &over_total, &reference)
-            .unwrap_err();
-        assert_eq!(exceeded, Ok(Error::MandateExceeded));
-
-        // A tighter limit on one allocation is not bypassed by the general one.
-        client.grant_mandate(&manager, &1, &agent, &10, &10, &500);
-        let above_specific = hold(&env, &client, &requester, &recipient, 3, 20);
-        let refused = client
-            .try_agent_pay(&agent, &above_specific, &reference)
-            .unwrap_err();
-        assert_eq!(refused, Ok(Error::MandateExceeded));
-
-        client.revoke_mandate(&manager, &1);
-        client.revoke_mandate(&manager, &0);
-        let without = client
-            .try_agent_pay(&agent, &above_specific, &reference)
-            .unwrap_err();
-        assert_eq!(without, Ok(Error::MandateNotFound));
     }
 }

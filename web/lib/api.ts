@@ -128,8 +128,7 @@ export interface AgentStatus {
   /** True when approvals must be signed by the financial manager's wallet. */
   walletSigning: boolean;
   limits: Array<{
-    /** Null when the limit covers whichever budget Asgard chooses. */
-    allocationId: string | null;
+    allocationId: string;
     scope: "manager" | "members";
     maxPayment: string;
     totalLimit: string;
@@ -159,8 +158,8 @@ export type AgentReply =
 
 export type ManagerAction =
   | { type: "approve_payment"; paymentRequestId: string }
-  | { type: "grant_mandate"; allocationId: string | null; maxPayment: string; totalLimit: string; expiresAt: string; scope: "manager" | "members" }
-  | { type: "revoke_mandate"; allocationId: string | null };
+  | { type: "grant_mandate"; allocationId: string; maxPayment: string; totalLimit: string; expiresAt: string; scope: "manager" | "members" }
+  | { type: "revoke_mandate"; allocationId: string };
 
 export interface ManagerActionResult {
   transactionHash: string;

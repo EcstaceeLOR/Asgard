@@ -110,20 +110,15 @@ function parseExpiresAt(body: Record<string, unknown>): Date | null {
   return date;
 }
 
-/** An explicit null means any budget. Leaving it out is an error, so nothing is widened by accident. */
-function limitBudget(body: Record<string, unknown>): string | null {
-  return body.allocationId === null ? null : requiredUuid(body, "allocationId");
-}
-
 function parseManagerAction(body: Record<string, unknown>): ManagerAction {
   if (body.type === "approve_payment") return { type: body.type, paymentRequestId: requiredUuid(body, "paymentRequestId") };
-  if (body.type === "revoke_mandate") return { type: body.type, allocationId: limitBudget(body) };
+  if (body.type === "revoke_mandate") return { type: body.type, allocationId: requiredUuid(body, "allocationId") };
   if (body.type === "grant_mandate") {
     const expiresAt = parseExpiresAt(body);
     if (!expiresAt) throw new ApiError(400, "INVALID_INPUT", "expiresAt is required");
     if (body.scope !== "manager" && body.scope !== "members") throw new ApiError(400, "INVALID_INPUT", "scope must be manager or members");
     return {
-      type: body.type, allocationId: limitBudget(body), scope: body.scope, expiresAt,
+      type: body.type, allocationId: requiredUuid(body, "allocationId"), scope: body.scope, expiresAt,
       maxPayment: parseAmount(body, "maxPayment"), totalLimit: parseAmount(body, "totalLimit"),
     };
   }
