@@ -45,7 +45,7 @@ export interface ModelPayment {
 export const MAX_PAYMENTS = 5;
 
 const CATEGORY_WORDS: Record<string, readonly string[]> = {
-  development: ["development", "develop", "developer", "coding", "code", "engineering", "website", "frontend", "backend", "app"],
+  development: ["development", "develop", "developer", "coding", "code", "engineering", "website", "frontend", "backend", "app", "bug", "bugs", "bugfix", "bugfixes"],
   design: ["design", "designs", "designer", "logo", "branding", "brand", "mockup", "mockups", "illustration", "research", "ui", "ux", "graphic", "graphics"],
   operations: ["operations", "hosting", "cloud", "server", "servers", "subscription", "software", "tools", "infrastructure"],
   payroll: ["salary", "salaries", "wages", "wage", "payroll", "benefits"],

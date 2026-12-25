@@ -213,7 +213,7 @@ test("ordinary words are not mistaken for misspelt names", async () => {
 
 test("one unclear payment does not hold up the clear ones, and is never paid without an answer", async () => {
   const rules = new InstructionReader(null);
-  const typo = "Pay 5 usdc to dev freelance for alpha code fixes and pay 15 usdc to pivel hub for alphs frontend redirection";
+  const typo = "Pay 5 usdc to dev freelance for alpha bug fixes and pay 15 usdc to pivel hub for alphs frontend redirection";
   const result = await rules.read([typo], directory);
   assert.deepEqual(summary(result.reading), [["dev", 5n, "development", "alpha"]]);
   assert.match(result.remaining?.question ?? "", /Did you mean Pixel Hub and Project Alpha\?/);
