@@ -7,9 +7,9 @@ const explorer = "https://stellar.expert/explorer/testnet";
 const repository = "https://github.com/EcstaceeLOR/Asgard";
 
 const considered = [
-  { name: "Project Alpha", amount: "20,000 available", reason: "Named in the request, and allows development work", chosen: true },
-  { name: "Project Beta", amount: "15,000 available", reason: "Has the money, but this is not Beta's expense", chosen: false },
-  { name: "Payroll Reserve", amount: "12,000 available", reason: "Kept for salaries and benefits", chosen: false },
+  { name: "Project Alpha", amount: "20,000", size: 100, reason: "Named in the request, and allows development work", chosen: true },
+  { name: "Project Beta", amount: "15,000", size: 75, reason: "Has the money, but this is not Beta's expense", chosen: false },
+  { name: "Payroll Reserve", amount: "12,000", size: 60, reason: "Kept for salaries and benefits", chosen: false },
 ];
 
 const balance = [
@@ -76,18 +76,22 @@ export default function HomePage() {
           </div>
 
           <figure className="lp-example">
-            <figcaption>Example request</figcaption>
-            <p className="lp-request">Pay Dev Freelance <strong>2,000 USDC</strong> for Project Alpha website development</p>
+            <figcaption className="lp-request">
+              <span>Example request</span>
+              <p>Pay Dev Freelance <strong>2,000 USDC</strong> for Project Alpha website development</p>
+            </figcaption>
             <ul>
               {considered.map((item) => (
                 <li key={item.name} className={item.chosen ? "chosen" : undefined}>
-                  <span className="lp-verdict">{item.chosen ? <Check size={16} aria-label="Chosen" /> : <X size={16} aria-label="Not used" />}</span>
-                  <span><strong>{item.name}</strong><small>{item.reason}</small></span>
-                  <span className="lp-amount">{item.amount}</span>
+                  <span className="lp-verdict">{item.chosen ? <Check size={17} strokeWidth={3} aria-label="Chosen" /> : <X size={15} aria-label="Not used" />}</span>
+                  <span className="lp-reason"><strong>{item.name}</strong><small>{item.reason}</small></span>
+                  <span className="lp-amount"><strong>{item.amount}</strong> <small>available</small></span>
+                  {/* Budget sizes to scale. The bright part of the chosen one is the 2,000 on hold. */}
+                  <span className="lp-size" aria-hidden="true"><i style={{ width: `${item.size}%` }} /></span>
                 </li>
               ))}
             </ul>
-            <p className="lp-held"><LockKeyhole size={16} aria-hidden="true" /> 2,000 USDC held from Project Alpha, waiting for approval</p>
+            <p className="lp-held"><span><LockKeyhole size={17} aria-hidden="true" /></span> 2,000 USDC held from Project Alpha, waiting for approval</p>
           </figure>
         </section>
 

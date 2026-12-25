@@ -3530,18 +3530,35 @@ html { scroll-behavior: smooth; scroll-padding-top: 24px; }
 .lp-hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); align-items: center; gap: clamp(32px, 5vw, 72px); padding: clamp(28px, 5vw, 68px) 0 clamp(48px, 7vw, 96px); }
 .lp-actions { display: flex; flex-wrap: wrap; gap: 12px; margin: 28px 0 16px; }
 
-.lp-example { padding: clamp(18px, 2.4vw, 30px) !important; border: 1px solid var(--line-strong); border-radius: 22px; background: linear-gradient(160deg, #1d1747, #110e2a 70%); box-shadow: 0 30px 80px rgba(60, 24, 160, 0.34); }
-.lp-example figcaption { color: var(--muted); font-size: 14px; }
-.lp-request { margin: 6px 0 20px !important; color: #fff; font-size: clamp(18px, 1.9vw, 22px); line-height: 1.35; }
-.lp-example li { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 13px 12px; border-radius: 13px; }
-.lp-example li strong, .lp-example li small { display: block; }
-.lp-example li:not(.chosen) strong { color: #bcb6d8; }
-.lp-example li.chosen { background: rgba(95, 231, 186, 0.1); box-shadow: inset 0 0 0 1px rgba(95, 231, 186, 0.38); }
-.lp-verdict { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: rgba(255, 158, 175, 0.13); color: var(--rose); }
-.chosen .lp-verdict { background: var(--mint); color: #06281d; }
-.lp-amount { color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
-.lp-held { display: flex; align-items: center; gap: 10px; margin-top: 18px !important; padding-top: 18px !important; border-top: 1px solid var(--line); color: var(--mint); font-size: 15px; }
-.lp-held svg { flex: none; }
+/* The example shows a decision: one request branches to every budget, and only one branch is lit. */
+.lp-example { position: relative; overflow: hidden; border: 1px solid var(--line-strong); border-radius: 24px; background: radial-gradient(120% 70% at 12% 0%, rgba(124, 77, 255, 0.34), transparent 62%), linear-gradient(170deg, #17123b, #0c0a20 72%); box-shadow: 0 34px 90px rgba(60, 24, 160, 0.38), inset 0 1px rgba(255, 255, 255, 0.08); }
+.lp-request { margin: clamp(14px, 1.8vw, 22px) clamp(14px, 1.8vw, 22px) 0; padding: 16px 20px 18px; border: 1px solid rgba(192, 160, 255, 0.3); border-radius: 18px; background: linear-gradient(120deg, rgba(132, 88, 245, 0.34), rgba(91, 43, 214, 0.14)); }
+.lp-request span { color: #cbbcf5; font-size: 13.5px; }
+.lp-request p { margin-top: 6px !important; color: #fff; font-size: clamp(18px, 1.55vw, 21px); line-height: 1.4; }
+.lp-request p strong { color: var(--violet-bright); font-weight: 700; white-space: nowrap; }
+.lp-example ul { display: grid; gap: 10px; margin: 0 clamp(14px, 1.8vw, 22px) !important; padding: 18px 0 22px 34px !important; list-style: none; }
+.lp-example li { position: relative; display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: center; gap: 4px 13px; padding: 13px 16px 14px 13px; border: 1px solid rgba(162, 146, 255, 0.1); border-radius: 16px; background: rgba(255, 255, 255, 0.022); transition: border-color 0.2s ease, background 0.2s ease; }
+.lp-example li:hover { border-color: rgba(192, 160, 255, 0.34); background: rgba(255, 255, 255, 0.05); }
+/* Branches: each row draws its elbow, and the stretch of trunk down from the row above. */
+.lp-example li::before { content: ""; position: absolute; left: -19px; top: -19px; width: 18px; height: calc(50% + 19px); border: solid rgba(162, 146, 255, 0.26); border-width: 0 0 1.5px 1.5px; border-bottom-left-radius: 13px; }
+.lp-example li + li::before { top: calc(-50% - 22px); height: calc(100% + 22px); border-style: dashed; }
+.lp-example li.chosen { border-color: rgba(95, 231, 186, 0.5); background: linear-gradient(100deg, rgba(95, 231, 186, 0.2), rgba(95, 231, 186, 0.05)); box-shadow: 0 12px 34px rgba(30, 190, 140, 0.16); }
+.lp-example li.chosen::before { z-index: 1; border-color: var(--mint); border-width: 0 0 2px 2px; filter: drop-shadow(0 0 5px rgba(95, 231, 186, 0.7)); }
+.lp-verdict { display: grid; width: 32px; height: 32px; place-items: center; border: 1px solid rgba(255, 158, 175, 0.28); border-radius: 50%; background: rgba(255, 158, 175, 0.08); color: var(--rose); }
+.chosen .lp-verdict { border-color: transparent; background: var(--mint); color: #06281d; box-shadow: 0 0 0 5px rgba(95, 231, 186, 0.16); }
+.lp-reason strong, .lp-reason small, .lp-amount strong, .lp-amount small { display: block; }
+.lp-reason strong { color: #d5cfee; font-size: 16px; }
+.lp-reason small { margin-top: 2px; color: var(--muted); font-size: 14px; line-height: 1.45; }
+.lp-amount { text-align: right; }
+.lp-amount strong { color: #bcb6d8; font-family: var(--font-display); font-size: 20px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.lp-amount small { color: var(--muted); font-size: 13px; }
+.chosen .lp-reason strong, .chosen .lp-amount strong { color: #fff; }
+.chosen .lp-amount strong { font-size: 25px; }
+.lp-size { grid-column: 2 / -1; height: 5px; margin-top: 7px; border-radius: 5px; background: rgba(162, 146, 255, 0.1); }
+.lp-size i { display: block; height: 100%; border-radius: inherit; background: rgba(162, 146, 255, 0.36); }
+.chosen .lp-size i { background: linear-gradient(90deg, var(--amber) 0 10%, transparent 10% 11%, rgba(95, 231, 186, 0.75) 11%); }
+.lp-held { display: flex; align-items: center; gap: 12px; padding: 16px clamp(18px, 2.2vw, 28px) !important; border-top: 1px dashed rgba(244, 196, 93, 0.42); background: linear-gradient(90deg, rgba(244, 196, 93, 0.17), rgba(244, 196, 93, 0.05)); color: #ffe6ae; font-size: 15px; line-height: 1.45; }
+.lp-held span { display: grid; flex: none; width: 34px; height: 34px; place-items: center; border-radius: 11px; background: var(--amber); color: #2f2003; }
 
 .lp-section { padding: clamp(44px, 6vw, 84px) 0; border-top: 1px solid var(--line); }
 
@@ -3587,8 +3604,10 @@ html { scroll-behavior: smooth; scroll-padding-top: 24px; }
 
 @media (max-width: 600px) {
   .lp-steps, .lp-refusals { grid-template-columns: minmax(0, 1fr); }
-  .lp-example li { grid-template-columns: 30px minmax(0, 1fr); }
-  .lp-amount { grid-column: 2; }
+  .lp-example ul { padding-left: 24px !important; }
+  .lp-example li { grid-template-columns: 32px minmax(0, 1fr); }
+  .lp-example li::before { left: -15px; width: 14px; }
+  .lp-example .lp-amount { display: flex; grid-column: 2; align-items: baseline; gap: 6px; text-align: left; }
   .lp-balance { flex-direction: column; }
   .lp-balance li, .lp-balance li:first-child, .lp-balance li:last-child { flex: none; border-radius: 10px; }
   .lp-footer { flex-direction: column; }
