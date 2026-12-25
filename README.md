@@ -143,7 +143,7 @@ The contract enforces the money rules independently. If the API made a mistake, 
 - **The financial manager's wallet can replace the contract's code.** This lets us add features without moving the funds, but whoever controls that wallet can change every rule. No other key can do it.
 - **The agent signs with that same server key**, not a separate one.
 - **The USDC is a test token** we issued on Testnet. It is not Circle's USDC.
-- **Payees and budgets are demo data.** There is no screen for creating them yet.
+- **The payees and the first three budgets are demo data.** The financial manager can add and remove budgets and payees on the Budgets page. Each change needs their wallet signature.
 - **The AI runs on a free Gemini plan.** It can be busy or reach its limit. Built-in rules then read the message, and they need plainer wording. On that plan, Google may use the messages and the names of payees, budgets and spending types to improve its products.
 - **A payment that never reaches Stellar can stay "not confirmed".** If the network fails at the moment of sending, the money stays on hold and someone has to check it by hand.
 - **One organization per deployment.** Balances and history can be viewed without signing in.

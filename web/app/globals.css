@@ -3541,7 +3541,11 @@ button.table-row:hover,
 .contract-update h2 { font-size: 17px; }
 .contract-update p { max-width: 74ch; margin-top: 5px; color: #c9e6dc; font-size: 14px; line-height: 1.5; }
 
-dialog.signed-form { margin: auto; color: inherit; width: min(calc(100% - 28px), 600px); }
+dialog.signed-form { position: fixed; inset: 0; height: fit-content; max-height: calc(100dvh - 32px); margin: auto; overflow-y: auto; color: inherit; width: min(calc(100% - 28px), 600px); }
+.signed-form .form-grid { margin-bottom: 0; }
+.payee-actions .btn-danger, .budget-remove .btn-danger { border-color: rgba(255, 130, 150, 0.36); background: rgba(255, 90, 120, 0.08); box-shadow: none; color: #ffb3bf; }
+.payee-actions .btn-danger:hover:not(:disabled), .budget-remove .btn-danger:hover:not(:disabled) { border-color: #ff8a9c; background: rgba(255, 90, 120, 0.24); color: #fff; }
+.report-grid h3 + .report-table { margin-top: 12px; }
 dialog.signed-form::backdrop { background: rgba(5, 4, 14, 0.76); backdrop-filter: blur(6px); }
 .signed-form form { display: grid; gap: 15px; }
 .signed-form .modal-actions { margin-top: 4px; }
