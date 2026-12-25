@@ -394,7 +394,7 @@ export class PaymentRequestService {
     if (await this.adapter.reservationStatus(requestBytes) === null) await this.reserveOnChain(paymentRequestId);
     const status = await this.adapter.reservationStatus(requestBytes);
     if (status !== "Pending") {
-      throw new ApiError(409, "HOLD_NOT_READY", status === null
+      throw new ApiError(409, status === "Approved" ? "ALREADY_APPROVED" : "HOLD_NOT_READY", status === null
         ? "The money could not be held on Stellar. Please try again in a moment."
         : `This payment is already ${status.toLowerCase()} on Stellar`);
     }

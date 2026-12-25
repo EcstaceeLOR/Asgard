@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import {
   AgentStatus,
   ApprovalQueueItem,
+  AsgardApiError,
   apiGet,
   apiPost,
   formatDate,
@@ -73,11 +74,18 @@ export default function ApprovalsPage() {
     setMessage(null);
     try {
       if (decision === "approved" && walletSigning) {
-        const { settlement } = await signManagerAction({ type: "approve_payment", paymentRequestId: selected.id });
-        await load();
-        if (settlement?.status === "failed") setError(settlement.failureMessage || "You approved the payment, but it could not be sent.");
-        else setMessage(settlement?.status === "confirmed" ? "Approved and paid on Stellar." : "Approved and sent. Stellar has not confirmed it yet.");
-        return;
+        const signed = await signManagerAction({ type: "approve_payment", paymentRequestId: selected.id }).catch((failure: unknown) => {
+          // Signed earlier but the reply was lost: record it below, then the payment can be sent.
+          if (failure instanceof AsgardApiError && failure.code === "ALREADY_APPROVED") return null;
+          throw failure;
+        });
+        if (signed) {
+          const { settlement } = signed;
+          await load();
+          if (settlement?.status === "failed") setError(settlement.failureMessage || "You approved the payment, but it could not be sent.");
+          else setMessage(settlement?.status === "confirmed" ? "Approved and paid on Stellar." : "Approved and sent. Stellar has not confirmed it yet.");
+          return;
+        }
       }
       await apiPost(`/api/v1/payment-requests/${selected.id}/approval`, {
         idempotencyKey: newKey(),

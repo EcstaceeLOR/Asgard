@@ -104,6 +104,7 @@ The contract enforces the money rules independently. If the API made a mistake, 
 - **The USDC is a test token** we issued on Testnet. It is not Circle's USDC.
 - **Payees and budgets are demo data.** There is no screen for creating them yet.
 - **No AI model is connected to the live demo yet.** The agent reads instructions with built-in rules, which need plainly worded requests.
+- **A payment that never reaches Stellar can stay "not confirmed".** If the network fails at the moment of sending, the money stays on hold and someone has to check it by hand.
 - **One organization per deployment.** Balances and history can be viewed without signing in.
 - The contract has not been audited. Do not use it with real money.
 

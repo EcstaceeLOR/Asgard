@@ -217,12 +217,13 @@ export class SettlementService {
       }
 
       stage = "approve";
-      approvalEvidence = context.approval_transaction_hash
-        // The financial manager's wallet already approved this on Soroban.
-        ? { transactionHash: context.approval_transaction_hash, ledger: null, explorerUrl: "", events: [] }
+      const approvedByWallet = context.approval_transaction_hash !== null
+        || await this.adapter.reservationStatus(requestBytes) === "Approved";
+      approvalEvidence = approvedByWallet
+        ? { transactionHash: context.approval_transaction_hash ?? "", ledger: null, explorerUrl: "", events: [] }
         : await this.adapter.approve(requestBytes);
       approved = true;
-      await this.updateSettlementEvidence(settlement.id, { approvalTransactionHash: approvalEvidence.transactionHash });
+      if (approvalEvidence.transactionHash) await this.updateSettlementEvidence(settlement.id, { approvalTransactionHash: approvalEvidence.transactionHash });
 
       stage = "settle";
       settlementEvidence = await this.adapter.settle(requestBytes, settlementReferenceBytes(paymentRequestId));
@@ -416,7 +417,7 @@ export class SettlementService {
           approval_transaction_hash = $6, explorer_url = $7,
           submitted_at = COALESCE(submitted_at, now()), confirmed_at = now(), updated_at = now()
         WHERE id = $1
-      `, [settlementId, final.transactionHash, final.ledger, amount.toString(), reservation.transactionHash, approval?.transactionHash ?? null, final.explorerUrl]);
+      `, [settlementId, final.transactionHash, final.ledger, amount.toString(), reservation.transactionHash, approval?.transactionHash || null, final.explorerUrl]);
       await client.query("UPDATE payment_requests SET status = 'settled' WHERE id = $1", [paymentRequestId]);
       await client.query("UPDATE reservations SET status = 'consumed', released_at = NULL, release_reason = NULL WHERE payment_request_id = $1", [paymentRequestId]);
       await this.writeEvents(client, paymentRequestId, [reservation, ...(approval ? [approval] : []), final]);
@@ -458,7 +459,7 @@ export class SettlementService {
           approval_transaction_hash = $6, explorer_url = $7,
           submitted_at = COALESCE(submitted_at, now()), updated_at = now()
         WHERE id = $1
-      `, [settlementId, final.transactionHash, final.ledger, amount.toString(), reservation.transactionHash, approval?.transactionHash ?? null, final.explorerUrl]);
+      `, [settlementId, final.transactionHash, final.ledger, amount.toString(), reservation.transactionHash, approval?.transactionHash || null, final.explorerUrl]);
       await client.query("UPDATE payment_requests SET status = 'settling' WHERE id = $1", [paymentRequestId]);
       await client.query("COMMIT");
     } catch (error) {

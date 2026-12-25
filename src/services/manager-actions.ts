@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import { ApiError } from "../api/errors.js";
 import { requestIdBytes } from "../stellar/soroban.js";
+import { StellarExecutionError } from "../stellar/types.js";
 import type { ManagerCall, SorobanSettlementAdapter } from "../stellar/types.js";
 import type { PaymentRequestService } from "./payment-requests.js";
 import type { SettlementRecord, SettlementService } from "./settlement.js";
@@ -63,9 +64,16 @@ export class ManagerActionService {
     }
     this.pending.delete(actionId);
     // Throws unless this is exactly the transaction that was prepared, now signed.
-    const { transactionHash } = await adapter.submitSigned(signedXdr, pending.transactionHash);
-
     const { action } = pending;
+    const { transactionHash } = await adapter.submitSigned(signedXdr, pending.transactionHash).catch(async (error: unknown) => {
+      // The reply can be lost after the approval went through. The contract knows which it was.
+      if (action.type === "approve_payment" && error instanceof StellarExecutionError && error.retryable
+        && await adapter.reservationStatus(requestIdBytes(action.paymentRequestId)) === "Approved") {
+        return { transactionHash: pending.transactionHash };
+      }
+      throw error;
+    });
+
     if (action.type === "approve_payment") {
       await this.payments.decide(actorId, action.paymentRequestId, {
         idempotencyKey: `wallet-approval-${actionId}`, decision: "approved", reason: null, transactionHash,

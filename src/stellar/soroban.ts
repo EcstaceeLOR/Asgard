@@ -38,6 +38,8 @@ export function settlementReferenceBytes(paymentRequestId: string): Uint8Array {
   return createHash("sha256").update(`settlement:${paymentRequestId}`).digest();
 }
 
+const NETWORK_ATTEMPTS = 4;
+
 export class SorobanContractAdapter implements SorobanSettlementAdapter {
   private readonly contract: Contract;
   private readonly signer: Keypair;
@@ -51,6 +53,7 @@ export class SorobanContractAdapter implements SorobanSettlementAdapter {
     contractId: string,
     signerSecret: string,
     network: StellarNetwork,
+    private readonly retryDelayMs = 1_000,
   ) {
     this.contract = new Contract(contractId);
     this.signer = Keypair.fromSecret(signerSecret);
@@ -243,7 +246,7 @@ export class SorobanContractAdapter implements SorobanSettlementAdapter {
     } catch (error) {
       if (error instanceof StellarExecutionError) throw error;
       throw new StellarExecutionError(
-        `Soroban ${method} execution could not be completed: ${error instanceof Error ? error.message : String(error)}`,
+        `Soroban ${method} could not be prepared: ${error instanceof Error ? error.message : String(error)}`,
         "SOROBAN_NETWORK_ERROR",
         true,
       );
@@ -255,9 +258,23 @@ export class SorobanContractAdapter implements SorobanSettlementAdapter {
     transaction: Parameters<RpcServer["sendTransaction"]>[0],
     transactionHash: string,
   ): Promise<StellarTransactionEvidence> {
+    let lostReplies = 0;
+    // Resending the same signed transaction is safe: Stellar applies it at most once.
+    const persist = async <T>(request: () => Promise<T>): Promise<T> => {
+      for (let attempt = 1; ; attempt += 1) {
+        try {
+          return await request();
+        } catch (error) {
+          lostReplies += 1;
+          if (attempt === NETWORK_ATTEMPTS) throw error;
+          await new Promise((resolve) => setTimeout(resolve, this.retryDelayMs * attempt));
+        }
+      }
+    };
     try {
-      const submitted = await this.rpc.sendTransaction(transaction);
-      if (submitted.status === "ERROR") {
+      const submitted = await persist(() => this.rpc.sendTransaction(transaction));
+      // After a lost reply, an error can simply mean the first copy was already applied, so look it up.
+      if (submitted.status === "ERROR" && lostReplies === 0) {
         throw new StellarExecutionError(
           `Soroban ${method} submission failed`,
           "SOROBAN_SUBMISSION_FAILED",
@@ -265,10 +282,10 @@ export class SorobanContractAdapter implements SorobanSettlementAdapter {
           submitted.hash || transactionHash,
         );
       }
-      const result = await this.rpc.pollTransaction(transactionHash, {
+      const result = await persist(() => this.rpc.pollTransaction(transactionHash, {
         attempts: 30,
         sleepStrategy: (iteration) => Math.min(2_000, BasicSleepStrategy(iteration)),
-      });
+      }));
       if (result.status !== Api.GetTransactionStatus.SUCCESS) {
         throw new StellarExecutionError(
           `Soroban ${method} transaction finished with status ${result.status}`,
@@ -289,6 +306,8 @@ export class SorobanContractAdapter implements SorobanSettlementAdapter {
         `Soroban ${method} execution could not be completed: ${error instanceof Error ? error.message : String(error)}`,
         "SOROBAN_NETWORK_ERROR",
         true,
+        // It may have gone through, so callers must treat the outcome as unknown.
+        transactionHash,
       );
     }
   }

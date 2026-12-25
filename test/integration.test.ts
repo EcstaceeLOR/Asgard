@@ -16,6 +16,7 @@ import { AgentService } from "../src/services/agent.js";
 import { InstructionReader } from "../src/services/ai-reader.js";
 import { ManagerActionService } from "../src/services/manager-actions.js";
 import { createSorobanAdapter } from "../src/stellar/soroban.js";
+import { StellarExecutionError, type SorobanSettlementAdapter } from "../src/stellar/types.js";
 import { createReconciliationWorker } from "../src/services/reconciliation.js";
 import type { Pool } from "pg";
 
@@ -424,6 +425,30 @@ test("the agent asks, holds money and waits, but never pays without a signed lim
 
   const grant = { type: "grant_mandate", allocationId: ids.beta, scope: "members", maxPayment: amount(1), totalLimit: amount(1), expiresAt: new Date(Date.now() + 3_600_000).toISOString() };
   failure(await api("/api/v1/wallet-actions", { ...actor, method: "POST", body: grant }), 403, "FORBIDDEN");
+});
+
+test("an agent payment with an unknown outcome is not offered for approval again", { skip: !enabled }, async () => {
+  assert.ok(pool);
+  const evidence = { transactionHash: "a".repeat(64), ledger: 1, explorerUrl: "", events: [] };
+  const outcomes: Array<[StellarExecutionError, boolean, string]> = [
+    [new StellarExecutionError("offline", "SOROBAN_NETWORK_ERROR", true, "b".repeat(64)), true, "settling"],
+    [new StellarExecutionError("over the limit", "SOROBAN_NETWORK_ERROR", true), false, "pending_approval"],
+  ];
+  for (const [error, handled, status] of outcomes) {
+    const adapter = {
+      signerPublicKey: () => managerWallet.publicKey(), manager: async () => null,
+      reserve: async () => evidence, agentPay: async () => { throw error; },
+    } as unknown as SorobanSettlementAdapter;
+    const key = `agent-unknown-${randomUUID()}`;
+    const { paymentRequest } = await new PaymentRequestService(pool, adapter).create(ids.requester, {
+      requestKey: key, idempotencyKey: key, treasuryId: ids.treasury, assetId: ids.asset, allocationId: ids.beta,
+      recipientId: ids.devRecipient, amount: 10_000_000n, purpose: "Unknown outcome", categoryKey: "development", expiresAt: null,
+    });
+    createdPaymentIds.push(paymentRequest.id);
+    assert.equal(await new SettlementService(pool, adapter).payUnderMandate(paymentRequest.id), handled);
+    const stored: { rows: Array<{ status: string }> } = await pool.query("SELECT status FROM payment_requests WHERE id = $1", [paymentRequest.id]);
+    assert.equal(stored.rows[0]?.status, status);
+  }
 });
 
 test("live Stellar flow: only the manager's wallet approves, and the agent pays only within its signed limit", { skip: !enabled || process.env.ASGARD_LIVE_STELLAR !== "1" }, async (context: TestContext) => {
