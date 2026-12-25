@@ -3563,6 +3563,9 @@ html { scroll-behavior: smooth; scroll-padding-top: 24px; }
 
 .lp-section { padding: clamp(44px, 6vw, 84px) 0; border-top: 1px solid var(--line); }
 
+.lp-intro { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: end; gap: 18px clamp(28px, 5vw, 72px); }
+.lp-intro h2 { max-width: none; }
+.lp-intro .lp-lead { margin-top: 0 !important; }
 .lp-balance { display: flex; gap: 4px; margin-top: 34px !important; }
 .lp-balance li { flex-basis: 0; min-width: 118px; padding: 18px 16px 20px; color: #fff; }
 .lp-balance li:first-child { border-radius: 16px 0 0 16px; }
@@ -3604,7 +3607,7 @@ html { scroll-behavior: smooth; scroll-padding-top: 24px; }
 @media (max-width: 900px) {
   .lp-nav nav { display: none; }
   .lp-nav { justify-content: space-between; }
-  .lp-hero, .lp-proof { grid-template-columns: minmax(0, 1fr); }
+  .lp-hero, .lp-intro, .lp-proof { grid-template-columns: minmax(0, 1fr); }
   .lp-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .lp-steps li::after { display: none; }
 }

@@ -96,11 +96,13 @@ export default function HomePage() {
         </section>
 
         <section className="lp-section">
-          <h2>A wallet with 9,000 USDC rarely has 9,000 to spend</h2>
-          <p className="lp-lead">
-            Some of it is payroll. Some belongs to a client. Some was promised yesterday. A wallet shows one number,
-            and the spreadsheet that explains it cannot stop a payment. Asgard keeps each part separate.
-          </p>
+          <div className="lp-intro">
+            <h2>A wallet with 9,000 USDC rarely has 9,000 to spend</h2>
+            <p className="lp-lead">
+              Some of it is payroll. Some belongs to a client. Some was promised yesterday. A wallet shows one number,
+              and the spreadsheet that explains it cannot stop a payment. Asgard keeps each part separate.
+            </p>
+          </div>
           <ul className="lp-balance" aria-label="Example of how a 9,000 USDC balance divides up">
             {balance.map((part) => (
               <li key={part.label} className={part.tone} style={{ flexGrow: part.share }}>
