@@ -297,7 +297,7 @@ function PolicyPanel({ allocations, details, code, decimals }: { allocations: Al
           </div>
           <div className="policy-item">
             <Check size={16} aria-hidden="true" />
-            <span>{details.policy.requiresApproval ? "The financial manager must approve before money is sent." : "No second approval is needed for this budget."}</span>
+            <span>{details.policy.requiresApproval ? "The financial manager must approve before money is sent." : "No approval is needed for this budget."}</span>
           </div>
           <div className="policy-item">
             <Check size={16} aria-hidden="true" />
@@ -610,7 +610,7 @@ export function AllocationsPage() {
                 {details.policy ? (
                   <div className="policy-list" style={{ marginTop: 12 }}>
                     <div className="policy-item"><LockKeyhole size={16} aria-hidden="true" /><span>Most one payment can be {formatMoney(details.policy.maxSinglePaymentAmount, overview.asset.decimals, overview.asset.code)}</span></div>
-                    <div className="policy-item"><Check size={16} aria-hidden="true" /><span>{details.policy.requiresApproval ? "A second person must say yes" : "No second approval needed"}</span></div>
+                    <div className="policy-item"><Check size={16} aria-hidden="true" /><span>{details.policy.requiresApproval ? "The financial manager must approve" : "No approval needed"}</span></div>
                     <div className="policy-item"><Check size={16} aria-hidden="true" /><span>{details.policy.enforceReserveFloor ? `Backup amount kept safe: ${formatMoney(details.allocation.protectedReserveFloor, overview.asset.decimals, overview.asset.code)}` : "No backup amount is set"}</span></div>
                   </div>
                 ) : (
