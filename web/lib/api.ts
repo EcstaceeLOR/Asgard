@@ -140,7 +140,7 @@ export interface AgentStatus {
 }
 
 export type AgentReply =
-  | { kind: "question"; question: string; restart: boolean }
+  | { kind: "question"; question: string; restart: boolean; about?: string }
   | {
     kind: "result";
     payments: Array<{

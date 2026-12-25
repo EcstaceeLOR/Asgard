@@ -20,6 +20,8 @@ export function useAgentConversation(onResult: () => void) {
   const [turns, setTurns] = useState<Turn[]>([]);
   /** Messages that still need a detail. The next answer is added to them. */
   const [open, setOpen] = useState<string[]>([]);
+  /** The payee the last question was about, when there are several payments. */
+  const [about, setAbout] = useState<string | null>(null);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -28,7 +30,7 @@ export function useAgentConversation(onResult: () => void) {
     event.preventDefault();
     const message = text.trim();
     if (!message || busy) return;
-    const messages = [...open, message];
+    const messages = [...open, open.length > 0 && about ? `${about}: ${message}` : message];
     setBusy(true);
     setError(null);
     setText("");
@@ -37,6 +39,7 @@ export function useAgentConversation(onResult: () => void) {
       const reply = await apiPost<AgentReply>("/api/v1/agent/instructions", { instructionId: crypto.randomUUID(), messages });
       setTurns((current) => [...current, { from: "agent", reply }]);
       setOpen(reply.kind === "question" && !reply.restart ? messages : []);
+      setAbout(reply.kind === "question" ? reply.about ?? null : null);
       if (reply.kind === "result") {
         window.dispatchEvent(new CustomEvent("asgard:data-changed"));
         onResult();

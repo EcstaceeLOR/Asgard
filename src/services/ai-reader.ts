@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { checkModelReading, readInstruction, type Directory, type InstructionReading } from "../domain/instruction.js";
+import { checkModelReading, readInstruction, splitAnswers, type Directory, type InstructionReading } from "../domain/instruction.js";
 import { normalizeWording } from "../domain/wording.js";
 
 export interface AiProvider {
@@ -15,7 +15,8 @@ export interface ReadResult {
   reader: "model" | "built_in";
 }
 
-const answerSchema = z.object({
+/** Models sometimes leave out the outer object and send only the list. */
+const answerSchema = z.preprocess((value) => Array.isArray(value) ? { payments: value } : value, z.object({
   payments: z.array(z.object({
     recipient: z.string().nullable().default(null),
     amount: z.union([z.string(), z.number()]).nullable().default(null).transform((value) => value === null ? null : String(value).replace(/,/g, "")),
@@ -23,7 +24,7 @@ const answerSchema = z.object({
     budget: z.string().nullable().default(null),
     text: z.string().nullable().default(null),
   })),
-});
+}));
 
 function systemPrompt(directory: Directory): string {
   return [
@@ -67,7 +68,7 @@ export class InstructionReader {
         model: provider.model,
         temperature: 0,
         response_format: { type: "json_object" },
-        messages: [{ role: "system", content: systemPrompt(directory) }, { role: "user", content: messages.join("\n") }],
+        messages: [{ role: "system", content: systemPrompt(directory) }, { role: "user", content: splitAnswers(messages, directory).instruction.join("\n") }],
       }),
     });
     let response = await send();

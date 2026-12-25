@@ -26,8 +26,12 @@ export interface PaymentDraft {
 
 export type InstructionReading =
   | { kind: "payments"; payments: PaymentDraft[] }
-  /** `restart` means the answer must be a complete new instruction, not just the missing detail. */
-  | { kind: "question"; question: string; restart: boolean };
+  /**
+   * `restart` means the answer must be a complete new instruction, not just the missing detail.
+   * `about` names the payee when one of several payments is unclear. The answer is then sent as
+   * "Pixel Hub: Project Alpha", so it can only complete that payment.
+   */
+  | { kind: "question"; question: string; restart: boolean; about?: string };
 
 /** What an AI provider is allowed to say about one payment. Names only, never IDs. */
 export interface ModelPayment {
@@ -42,7 +46,7 @@ export const MAX_PAYMENTS = 5;
 
 const CATEGORY_WORDS: Record<string, readonly string[]> = {
   development: ["development", "develop", "developer", "coding", "code", "engineering", "website", "frontend", "backend", "app"],
-  design: ["design", "designs", "designer", "logo", "branding", "brand", "mockup", "mockups", "illustration", "research"],
+  design: ["design", "designs", "designer", "logo", "branding", "brand", "mockup", "mockups", "illustration", "research", "ui", "ux", "graphic", "graphics"],
   operations: ["operations", "hosting", "cloud", "server", "servers", "subscription", "software", "tools", "infrastructure"],
   payroll: ["salary", "salaries", "wages", "wage", "payroll", "benefits"],
 };
@@ -116,36 +120,84 @@ function blocker(text: string, directory: Directory): InstructionReading | null 
   return null;
 }
 
-function draft(text: string, directory: Directory): PaymentDraft | { question: string } {
+interface Answer {
+  recipientId: string;
+  text: string;
+}
+
+/** Separates answers about one payee, such as "Pixel Hub: Project Alpha", from the instruction. */
+export function splitAnswers(messages: readonly string[], directory: Directory): { instruction: string[]; answers: Answer[] } {
+  const instruction = messages.slice(0, 1);
+  const answers: Answer[] = [];
+  for (const message of messages.slice(1)) {
+    const recipient = directory.recipients.find((item) => message.toLowerCase().startsWith(`${item.name.toLowerCase()}: `));
+    if (!recipient) {
+      instruction.push(message);
+      continue;
+    }
+    const text = message.slice(recipient.name.length + 2).trim();
+    // Someone may send everything again instead of answering. That replaces what came before.
+    const before = findRecipients(instruction.join("\n"), directory);
+    const now = findRecipients(text, directory);
+    if (now.length > 1 && before.every((item) => now.includes(item)) && findAmounts(text, directory).length > 0) {
+      instruction.splice(0, instruction.length, text);
+      answers.length = 0;
+    } else {
+      answers.push({ recipientId: recipient.id, text });
+    }
+  }
+  return { instruction, answers };
+}
+
+/** The latest answer that settles one detail. An answer that is itself unclear settles nothing. */
+function answered<T>(recipientId: string, answers: readonly Answer[], find: (text: string) => T[]): T | undefined {
+  for (const answer of [...answers].reverse()) {
+    const found = answer.recipientId === recipientId ? find(answer.text) : [];
+    if (found.length === 1) return found[0];
+  }
+  return undefined;
+}
+
+/** The allocation engine reads the budget from the purpose, so it must name this budget and no other. */
+function purposeFor(words: string, recipient: string, category: string, budget: { id: string; name: string } | null, directory: Directory): string {
+  const purpose = words.trim().replace(/\s+/g, " ").slice(0, 400);
+  if (!budget) return purpose;
+  if (findBudgets(purpose, directory).some((item) => item.id !== budget.id)) return `Pay ${recipient} for ${category} (${budget.name})`;
+  return has(purpose, budget.name) ? purpose : `${purpose} (${budget.name})`;
+}
+
+function draft(text: string, directory: Directory, answers: readonly Answer[] = []): PaymentDraft | { question: string; about?: string } {
   const recipients = findRecipients(text, directory);
   const recipient = recipients[0];
   if (!recipient) return { question: `Who should I pay? Approved payees are ${list(directory.recipients.map((item) => item.name))}.` };
   if (recipients.length > 1) return { question: `Should I pay ${list(recipients.map((item) => item.name))}? Please name one payee per payment.` };
 
-  const amounts = findAmounts(text, directory);
+  const about = recipient.name;
+  const givenAmount = answered(recipient.id, answers, (item) => findAmounts(item, directory));
+  const amounts = givenAmount === undefined ? findAmounts(text, directory) : [givenAmount];
   const amount = amounts[0];
-  if (amount === undefined) return { question: `How much should I pay ${recipient.name}, in ${directory.assetCode}?` };
-  if (amounts.length > 1) return { question: `I found more than one amount for ${recipient.name}. Which one should I pay?` };
+  if (amount === undefined) return { about, question: `How much should I pay ${recipient.name}, in ${directory.assetCode}?` };
+  if (amounts.length > 1) return { about, question: `I found more than one amount for ${recipient.name}. Which one should I pay?` };
 
-  const budgets = findBudgets(text, directory);
-  if (budgets.length > 1) return { question: `Which budget is this for: ${list(budgets.map((item) => item.name))}?` };
+  const givenBudget = answered(recipient.id, answers, (item) => findBudgets(item, directory));
+  const budgets = givenBudget ? [givenBudget] : findBudgets(text, directory);
+  if (budgets.length > 1) return { about, question: `Which budget is this for: ${list(budgets.map((item) => item.name))}?` };
 
-  const categories = findCategories(text, directory);
+  const givenCategory = answered(recipient.id, answers, (item) => findCategories(item, directory));
+  const categories = givenCategory ? [givenCategory] : findCategories(text, directory);
   const category = categories[0];
   if (!category || categories.length > 1) {
     const choices = categories.length > 1 ? categories : directory.categories;
-    return { question: `What kind of expense is this: ${list(choices.map((item) => item.name))}?` };
+    return { about, question: `What kind of expense is this: ${list(choices.map((item) => item.name))}?` };
   }
 
   const budget = budgets[0] ?? null;
-  const purpose = text.trim().replace(/\s+/g, " ");
   return {
     recipientId: recipient.id,
     amount,
     categoryKey: category.key,
     budgetId: budget?.id ?? null,
-    // The allocation engine reads the budget from the purpose, so a short name is spelled out.
-    purpose: budget && !has(purpose, budget.name) ? `${purpose} (${budget.name})` : purpose,
+    purpose: purposeFor(text, recipient.name, category.name, budget, directory),
   };
 }
 
@@ -164,14 +216,19 @@ function split(text: string, directory: Directory): string[] {
   return parts;
 }
 
-function collect(parts: readonly string[], directory: Directory): InstructionReading {
+function collect(parts: readonly string[], directory: Directory, answers: readonly Answer[] = []): InstructionReading {
   if (parts.length > MAX_PAYMENTS) {
     return { kind: "question", question: `Please send at most ${MAX_PAYMENTS} payments at a time.`, restart: true };
   }
   const payments: PaymentDraft[] = [];
   for (const part of parts) {
-    const result = draft(part, directory);
+    const result = draft(part, directory, answers);
     if ("question" in result) {
+      const { about } = result;
+      // An answer about a payee can complete a payment only if that payee is paid once.
+      if (parts.length > 1 && about && parts.filter((item) => has(item, about)).length === 1) {
+        return { kind: "question", question: `About the payment to ${about}: ${result.question}`, restart: false, about };
+      }
       return parts.length === 1
         ? { kind: "question", question: result.question, restart: false }
         : { kind: "question", question: `About "${part}": ${result.question} Please send the whole instruction again.`, restart: true };
@@ -186,8 +243,17 @@ export function readInstruction(messages: readonly string[], directory: Director
   if (!text) return { kind: "question", question: "What should I pay?", restart: true };
   const blocked = blocker(text, directory);
   if (blocked) return blocked;
-  // Follow-up answers complete the first message, so together they describe one payment.
-  return collect(messages.length > 1 ? [text.replace(/\n/g, ". ")] : split(text, directory), directory);
+  const { instruction, answers } = splitAnswers(messages, directory);
+  // Other follow-up messages complete the first one, so together they describe one payment.
+  return collect(instruction.length > 1 ? [instruction.join(". ")] : split(instruction.join(""), directory), directory, answers);
+}
+
+/** The part of the message about one payment: the provider's quote if it is exact, or Asgard's own split. */
+function ownWords(text: string, payment: ModelPayment, directory: Directory): string {
+  const quote = payment.text?.trim() ?? "";
+  if (quote && has(text, quote)) return quote;
+  const parts = split(text, directory).filter((item) => has(item, payment.recipient ?? ""));
+  return parts.length === 1 && parts[0] !== undefined && findRecipients(parts[0], directory).length === 1 ? parts[0] : "";
 }
 
 /**
@@ -195,9 +261,9 @@ export function readInstruction(messages: readonly string[], directory: Director
  * not count, because a budget named before the payee may be meant for every payment.
  */
 function budgetsWithinPayment(text: string, payment: ModelPayment, directory: Directory): Directory["budgets"] {
-  const words = payment.text?.trim() ?? "";
+  const words = ownWords(text, payment, directory);
   const start = words.toLowerCase().indexOf((payment.recipient ?? "").toLowerCase());
-  if (!words || !payment.recipient || start < 0 || !has(text, words)) return [];
+  if (!words || !payment.recipient || start < 0) return [];
   return findBudgets(words.slice(start), directory);
 }
 
@@ -210,15 +276,23 @@ export function checkModelReading(
   payments: readonly ModelPayment[],
   directory: Directory,
 ): InstructionReading {
-  const text = messages.join(". ");
-  const blocked = blocker(text, directory);
+  const blocked = blocker(messages.join(". "), directory);
   if (blocked) return blocked;
+  const { instruction, answers } = splitAnswers(messages, directory);
+  const text = instruction.join(". ");
   if (payments.length === 0 || payments.length > MAX_PAYMENTS) return readInstruction(messages, directory);
-  const ask = (question: string): InstructionReading => ({ kind: "question", question, restart: payments.length > 1 });
+  const ask = (question: string, about?: string): InstructionReading => {
+    if (payments.length === 1) return { kind: "question", question, restart: false };
+    // An answer about a payee can complete a payment only if that payee is paid once.
+    if (about && payments.filter((item) => normalize(item.recipient ?? "") === normalize(about)).length === 1) {
+      return { kind: "question", question, restart: false, about };
+    }
+    return { kind: "question", question: `${question} Please send the whole instruction again.`, restart: true };
+  };
 
   const amountsInText = findAmounts(text, directory);
   // One amount for several payees could mean a total or a sum each, which only the person knows.
-  if (payments.length > 1 && amountsInText.length < new Set(payments.map((item) => item.amount)).size) {
+  if (payments.length > 1 && answers.length === 0 && amountsInText.length < new Set(payments.map((item) => item.amount)).size) {
     return ask("Please give each payee their own amount.");
   }
   const drafts: PaymentDraft[] = [];
@@ -227,31 +301,38 @@ export function checkModelReading(
     if (!recipient || !has(text, recipient.name)) {
       return ask(`Who should I pay? Approved payees are ${list(directory.recipients.map((item) => item.name))}.`);
     }
-    const amount = /^\d+(\.\d+)?$/.test(payment.amount ?? "") ? toBaseUnits(payment.amount ?? "", directory.assetDecimals) : null;
-    if (amount === null || !amountsInText.includes(amount)) {
-      return ask(`How much should I pay ${recipient.name}, in ${directory.assetCode}?`);
+    const givenAmount = answered(recipient.id, answers, (item) => findAmounts(item, directory));
+    const amount = givenAmount ?? (/^\d+(\.\d+)?$/.test(payment.amount ?? "") ? toBaseUnits(payment.amount ?? "", directory.assetDecimals) : null);
+    if (amount === null || (givenAmount === undefined && !amountsInText.includes(amount))) {
+      return ask(`How much should I pay ${recipient.name}, in ${directory.assetCode}?`, recipient.name);
     }
     if (payments.length === 1 && amountsInText.length > 1) {
       return ask(`I found more than one amount for ${recipient.name}. Which one should I pay?`);
     }
-    const category = directory.categories.find((item) => item.key === payment.category || normalize(item.name) === normalize(payment.category ?? ""));
-    if (!category) return ask(`What kind of expense is this: ${list(directory.categories.map((item) => item.name))}?`);
+    const category = answered(recipient.id, answers, (item) => findCategories(item, directory))
+      ?? directory.categories.find((item) => item.key === payment.category || normalize(item.name) === normalize(payment.category ?? ""));
+    if (!category) {
+      return ask(`What kind of expense is ${payments.length > 1 ? `the payment to ${recipient.name}` : "this"}: ${list(directory.categories.map((item) => item.name))}?`, recipient.name);
+    }
 
     const claimed = payments.filter((item) => item !== payment).flatMap((item) => budgetsWithinPayment(text, item, directory));
     const mentioned = findBudgets(text, directory);
     const unclaimed = mentioned.filter((item) => !claimed.some((other) => other.id === item.id));
     const named = directory.budgets.find((item) => normalize(item.name) === normalize(payment.budget ?? "")) ?? null;
-    const budget = named && mentioned.some((item) => item.id === named.id) ? named : null;
-    if (!budget && unclaimed.length > 0) {
-      return ask(`Which budget is the payment to ${recipient.name} for: ${list(mentioned.map((item) => item.name))}?`);
+    const suggested = named && mentioned.some((item) => item.id === named.id) ? named : null;
+    // The person's own words come first. The provider can leave a budget out, or attach the wrong one.
+    const own = payments.length > 1 ? budgetsWithinPayment(text, payment, directory) : mentioned;
+    const agreed = own.length === 0 || (payments.length === 1 && own.length > 1) ? suggested : own.length === 1 && (!suggested || suggested.id === own[0]?.id) ? own[0] ?? null : null;
+    const budget = answered(recipient.id, answers, (item) => findBudgets(item, directory)) ?? agreed;
+    if (!budget && (unclaimed.length > 0 || own.length > 0)) {
+      return ask(`Which budget is the payment to ${recipient.name} for: ${list(mentioned.map((item) => item.name))}?`, recipient.name);
     }
-    const purpose = (payment.text?.trim() && has(text, payment.text) ? payment.text : text).trim().replace(/\s+/g, " ").slice(0, 400);
     drafts.push({
       recipientId: recipient.id,
       amount,
       categoryKey: category.key,
       budgetId: budget?.id ?? null,
-      purpose: budget && !has(purpose, budget.name) ? `${purpose} (${budget.name})` : purpose,
+      purpose: purposeFor(ownWords(text, payment, directory) || text, recipient.name, category.name, budget, directory),
     });
   }
   return { kind: "payments", payments: drafts };

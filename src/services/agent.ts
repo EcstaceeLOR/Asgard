@@ -22,7 +22,7 @@ export interface AgentPaymentResult {
 }
 
 export type AgentReply =
-  | { kind: "question"; question: string; restart: boolean; reader: "model" | "built_in" }
+  | { kind: "question"; question: string; restart: boolean; about?: string; reader: "model" | "built_in" }
   | { kind: "result"; payments: AgentPaymentResult[]; reader: "model" | "built_in" };
 
 export interface AgentLimit {

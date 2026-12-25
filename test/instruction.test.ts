@@ -132,3 +132,51 @@ test("part of a number in words is never paid as the whole", async () => {
   assert.equal(payments(reading)[0]?.amount, 15n * unit);
   assert.equal(payments(reading)[0]?.budgetId, "alpha");
 });
+
+const both = "Pay pixel hub 200 usdc for the alpha UI/Ux build and pay dev freelance 50 usdc for the Beta graphic design";
+const pixel: ModelPayment = { recipient: "Pixel Hub", amount: "200", category: "design", budget: "Project Alpha", text: "Pay Pixel Hub 200 USDC for the alpha UI/Ux build" };
+const dev: ModelPayment = { recipient: "Dev Freelance", amount: "50", category: "design", budget: "Project Beta", text: "pay Dev Freelance 50 USDC for the Beta graphic design" };
+const replying = (body: unknown) => new InstructionReader({ baseUrl: "https://ai.example/v1", apiKey: "k", model: "m" },
+  async () => Response.json({ choices: [{ message: { content: JSON.stringify(body) } }] }));
+const summary = (reading: InstructionReading) => payments(reading).map((item) => [item.recipientId, item.amount / unit, item.categoryKey, item.budgetId]);
+const expected = [["pixel", 200n, "design", "alpha"], ["dev", 50n, "design", "beta"]];
+
+test("budgets in the person's own words are used however the AI replies", async () => {
+  const replies = [
+    { payments: [pixel, dev] }, [pixel, dev],
+    { payments: [{ ...pixel, budget: null }, dev] }, { payments: [{ ...pixel, budget: "Alpha" }, { ...dev, budget: "beta" }] },
+    { payments: [{ ...pixel, budget: null, text: "alpha UI build" }, { ...dev, budget: null, text: null }] },
+  ];
+  for (const reply of replies) {
+    const result = await replying(reply).read([both], directory);
+    assert.equal(result.reader, "model");
+    assert.deepEqual(summary(result.reading), expected, show(reply));
+    assert.deepEqual(payments(result.reading).map((item) => /Project Alpha/.test(item.purpose)), [true, false]);
+  }
+  assert.deepEqual(summary((await new InstructionReader(null).read([both], directory)).reading), expected);
+  const swapped = checkModelReading([normalizeWording(both, directory)], [{ ...pixel, budget: "Project Beta" }, dev], directory);
+  assert.match(question(swapped), /Which budget is the payment to Pixel Hub/);
+});
+
+test("an answer about one of several payments completes only that payment", async () => {
+  const shared = "Alpha and Beta work: pay Pixel Hub 200 USDC for the logo and pay Dev Freelance 50 USDC for the Beta website";
+  const reader = replying({ payments: [{ ...pixel, budget: null, text: "pay Pixel Hub 200 USDC for the logo" }, { ...dev, category: "development", text: "pay Dev Freelance 50 USDC for the Beta website" }] });
+  const asked = (await reader.read([shared], directory)).reading;
+  assert.ok(asked.kind === "question" && !asked.restart && asked.about === "Pixel Hub", show(asked));
+  const answer = (await reader.read([shared, "Pixel Hub: Project Alpha"], directory)).reading;
+  assert.deepEqual(summary(answer), [["pixel", 200n, "design", "alpha"], ["dev", 50n, "development", "beta"]]);
+  assert.match(question((await reader.read([shared, "Pixel Hub: yes"], directory)).reading), /Which budget is the payment to Pixel Hub/);
+
+  // Without the AI, and when the whole instruction is sent again instead of an answer.
+  const rules = new InstructionReader(null);
+  const vague = "Pay Pixel Hub 200 USDC for the Alpha work and pay Dev Freelance 50 USDC for the Beta website";
+  const first = (await rules.read([vague], directory)).reading;
+  assert.ok(first.kind === "question" && !first.restart && first.about === "Pixel Hub", show(first));
+  assert.deepEqual(summary((await rules.read([vague, "Pixel Hub: design"], directory)).reading), [["pixel", 200n, "design", "alpha"], ["dev", 50n, "development", "beta"]]);
+  assert.deepEqual(summary((await rules.read([vague, `Pixel Hub: ${both}`], directory)).reading), expected);
+});
+
+test("two payments to the same payee are never completed by one answer", () => {
+  const reading = readInstruction(["Pay Pixel Hub 200 USDC for Alpha and pay Pixel Hub 50 USDC for the Beta logo"], directory);
+  assert.ok(reading.kind === "question" && reading.restart, show(reading));
+});
