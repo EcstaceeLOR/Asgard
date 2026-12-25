@@ -275,6 +275,7 @@ pub struct AgentPayment {
 }
 
 #[contracttype]
+#[derive(Clone)]
 enum DataKey {
     Admin,
     Asset,

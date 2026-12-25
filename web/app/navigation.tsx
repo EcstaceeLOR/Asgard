@@ -55,7 +55,7 @@ export function Brand({ compact = false }: { compact?: boolean }) {
     <div className={`brand${compact ? " compact" : ""}`}>
       <AsgardMark size={compact ? 32 : 43} />
       <div className="brand-copy">
-        <strong>ASGARD</strong>
+        <strong>Asgard</strong>
         <span>Smart fund allocation</span>
       </div>
     </div>

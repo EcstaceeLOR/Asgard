@@ -45,7 +45,7 @@ export default function HomePage() {
       <header className="lp-nav">
         <Link href="/" className="lp-brand" aria-label="Asgard home">
           <AsgardMark size={40} />
-          <strong>ASGARD</strong>
+          <strong>Asgard</strong>
         </Link>
         <nav aria-label="On this page">
           <a href="#how-it-works">How it works</a>
