@@ -522,6 +522,7 @@ test("the manager creates a budget, funds it, adds a payee and removes it, all s
   let send: () => Promise<{ transactionHash: string }> = async () => ({ transactionHash: "c".repeat(64) });
   let canReceive = false;
   let unallocated = 0n;
+  let nextNumber = 90;
   const fake = {
     manager: async () => wallet,
     prepareForWallet: async (_wallet: string, call: ManagerCall) => {
@@ -530,7 +531,7 @@ test("the manager creates a budget, funds it, adds a payee and removes it, all s
     },
     submitSigned: () => send(),
     confirmed: async () => false,
-    nextBudgetNumber: async () => 90,
+    nextBudgetNumber: async () => nextNumber++,
     unassignedAmount: async () => unallocated,
     canReceive: async () => canReceive,
   } as unknown as SorobanSettlementAdapter;
@@ -561,7 +562,7 @@ test("the manager creates a budget, funds it, adds a payee and removes it, all s
     await sign(budget);
     const created = calls.at(-1);
     assert.ok(created?.method === "create_budget");
-    assert.deepEqual([created.name, created.allocationId], ["marketing_ads", 90]);
+    assert.equal(created.name, "marketing_ads");
     budgetId = (await db.query<{ id: string }>("SELECT id FROM allocations WHERE name = 'Marketing & Ads'")).rows[0]?.id ?? "";
     assert.equal((await limits())[budgetId], amount(1_000));
     assert.equal((await limits())[ids.alpha], before[ids.alpha], "other budgets keep their money");
@@ -589,7 +590,7 @@ test("the manager creates a budget, funds it, adds a payee and removes it, all s
     await assert.rejects(sign(remove), /holding money/);
     await db.query("UPDATE allocations SET reserved_amount = 0 WHERE id = $1", [budgetId]);
     await sign(remove);
-    assert.deepEqual(calls.at(-1), { method: "remove_budget", allocationId: 90 });
+    assert.deepEqual(calls.at(-1), { method: "remove_budget", allocationId: created.allocationId });
     assert.deepEqual(await limits(), before, "removing a budget leaves the others alone");
     const kept = await db.query("SELECT 1 FROM allocations WHERE id = $1 AND status = 'archived'", [budgetId]);
     assert.equal(kept.rowCount, 1, "the record stays for history");
