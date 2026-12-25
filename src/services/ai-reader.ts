@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { checkModelReading, readInstruction, type Directory, type InstructionReading } from "../domain/instruction.js";
-import { writeSpoken } from "../domain/spoken.js";
+import { normalizeWording } from "../domain/wording.js";
 
 export interface AiProvider {
   /** Any service with an OpenAI-compatible chat API, up to but not including /chat/completions. */
@@ -46,7 +46,7 @@ export class InstructionReader {
   }
 
   async read(original: readonly string[], directory: Directory): Promise<ReadResult> {
-    const messages = original.map((message) => writeSpoken(message, directory));
+    const messages = original.map((message) => normalizeWording(message, directory));
     if (this.provider) {
       try {
         return { reading: checkModelReading(messages, await this.ask(this.provider, messages, directory), directory), reader: "model" };

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { checkModelReading, readInstruction, type Directory, type InstructionReading, type ModelPayment } from "../src/domain/instruction.js";
-import { writeSpoken } from "../src/domain/spoken.js";
+import { normalizeWording } from "../src/domain/wording.js";
 import { InstructionReader } from "../src/services/ai-reader.js";
 
 const directory: Directory = {
@@ -107,7 +107,7 @@ test("the reader falls back to built-in rules when the AI provider fails", async
   assert.equal(payments(working.reading)[0]?.amount, 5n * unit);
 });
 
-test("spoken amounts and names are written out exactly", () => {
+test("amounts in words and joined names are written out exactly", () => {
   const cases: Array<[string, string]> = [
     ["pay dev freelance two US DC for the website", "pay Dev Freelance 2 USDC for the website"],
     ["pay Pixelhub two hundred and fifty USDC", "pay Pixel Hub 250 USDC"],
@@ -119,10 +119,10 @@ test("spoken amounts and names are written out exactly", () => {
     ["send 2 thousand USDC", "send 2000 USDC"],
     ["one of the logos for 1,250.50 USDC", "one of the logos for 1,250.50 USDC"],
   ];
-  for (const [spoken, written] of cases) assert.equal(writeSpoken(spoken, directory), written);
+  for (const [spoken, written] of cases) assert.equal(normalizeWording(spoken, directory), written);
 });
 
-test("part of a spoken number is never paid as the whole", async () => {
+test("part of a number in words is never paid as the whole", async () => {
   const reader = new InstructionReader(null);
   for (const amount of ["two thousand 500 USDC", "2 thousand 500 USDC", "two three USDC", "one hundred 50 USDC", "2 five USDC", "2 million five USDC", "zero point five USDC"]) {
     const { reading } = await reader.read([`Pay Dev Freelance ${amount} for the website`], directory);

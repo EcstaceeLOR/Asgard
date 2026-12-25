@@ -3637,10 +3637,3 @@ html { scroll-behavior: smooth; scroll-padding-top: 24px; }
 .ask-bar button:focus-visible { outline: 2px solid #b892ff; outline-offset: 2px; }
 .ask-answer { margin-top: 12px; padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: rgba(14, 12, 36, 0.6); }
 .ask-answer .agent-turns { margin-bottom: 12px; }
-.voice-button { display: grid; flex: none; place-items: center; width: 40px; height: 40px; border: 1px solid transparent; border-radius: 12px; background: transparent; color: #c9c1ee; }
-.voice-button:hover:not(:disabled) { border-color: var(--line-strong); color: #fff; }
-.voice-button:focus-visible { outline: 2px solid #b892ff; outline-offset: 2px; }
-.voice-button.listening { background: var(--rose); color: #2a0b14; }
-.agent-form .voice-button { border-color: var(--line-strong); }
-.voice-status { margin: 8px 0 0; color: #cfc9ea; font-size: 14px; }
-.voice-status:empty { display: none; }

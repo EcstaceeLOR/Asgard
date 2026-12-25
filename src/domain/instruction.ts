@@ -6,7 +6,7 @@
  * person's own words is treated as missing, never filled in.
  */
 
-import { hasUnclearNumber } from "./spoken.js";
+import { hasUnclearNumber } from "./wording.js";
 
 export interface Directory {
   assetCode: string;

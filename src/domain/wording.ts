@@ -26,11 +26,11 @@ function valueOf(words: string): number {
 }
 
 /**
- * Writes spoken amounts and names the way the rest of Asgard reads them: "two hundred and fifty
+ * Writes amounts in words and loosely spaced names the way the rest of Asgard reads them: "two hundred and fifty
  * US DC" becomes "250 USDC". Anything it cannot convert completely is left as it was, and
  * `hasUnclearNumber` then stops the instruction, so part of a number is never paid as the whole.
  */
-export function writeSpoken(text: string, directory: Directory): string {
+export function normalizeWording(text: string, directory: Directory): string {
   const code = directory.assetCode;
   let written = code === "USDC" ? text.replace(/\bu\.?\s?s\.?\s?d\.?\s?(?:c|coins?)\b/gi, "USDC") : text;
   written = written
@@ -45,7 +45,7 @@ export function writeSpoken(text: string, directory: Directory): string {
         const value = Number(digits) * { hundred: 100, thousand: 1_000, million: 1_000_000 }[scale.toLowerCase() as "hundred"];
         return Number.isSafeInteger(value) ? String(value) : match;
       });
-  // Speech often joins or splits the words of a name, such as "Pixelhub".
+  // People often join or split the words of a name, such as "Pixelhub".
   for (const { name } of directory.recipients) {
     const pattern = name.split(/\s+/).map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(String.raw`[\s-]*`);
     written = written.replace(new RegExp(String.raw`(?<!\w)${pattern}(?!\w)`, "gi"), name);
