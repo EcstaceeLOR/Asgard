@@ -56,10 +56,11 @@ export class InstructionReader {
   }
 
   private async ask(provider: AiProvider, messages: readonly string[], directory: Directory) {
-    const response = await this.request(`${provider.baseUrl.replace(/\/+$/, "")}/chat/completions`, {
+    const signal = AbortSignal.timeout(15_000);
+    const send = () => this.request(`${provider.baseUrl.replace(/\/+$/, "")}/chat/completions`, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${provider.apiKey}` },
-      signal: AbortSignal.timeout(15_000),
+      signal,
       body: JSON.stringify({
         model: provider.model,
         temperature: 0,
@@ -67,6 +68,12 @@ export class InstructionReader {
         messages: [{ role: "system", content: systemPrompt(directory) }, { role: "user", content: messages.join("\n") }],
       }),
     });
+    let response = await send();
+    if (response.status >= 500) {
+      // Providers are often overloaded for only a moment.
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      response = await send();
+    }
     if (!response.ok) throw new Error(`AI provider answered ${response.status}`);
     const body = await response.json() as { choices?: Array<{ message?: { content?: string } }> };
     return answerSchema.parse(JSON.parse(body.choices?.[0]?.message?.content ?? "")).payments;

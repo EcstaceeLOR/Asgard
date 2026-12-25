@@ -186,6 +186,17 @@ export function readInstruction(messages: readonly string[], directory: Director
 }
 
 /**
+ * Budgets named inside one payment's own words, after its payee. "For Beta, pay A 3 and B 2" does
+ * not count, because a budget named before the payee may be meant for every payment.
+ */
+function budgetsWithinPayment(text: string, payment: ModelPayment, directory: Directory): Directory["budgets"] {
+  const words = payment.text?.trim() ?? "";
+  const start = words.toLowerCase().indexOf((payment.recipient ?? "").toLowerCase());
+  if (!words || !payment.recipient || start < 0 || !has(text, words)) return [];
+  return findBudgets(words.slice(start), directory);
+}
+
+/**
  * Accepts an AI provider's reading only where the person's own words support it. The payee and
  * amount must appear in the message; the category may be inferred, but only from the known list.
  */
@@ -221,10 +232,12 @@ export function checkModelReading(
     const category = directory.categories.find((item) => item.key === payment.category || normalize(item.name) === normalize(payment.category ?? ""));
     if (!category) return ask(`What kind of expense is this: ${list(directory.categories.map((item) => item.name))}?`);
 
+    const claimed = payments.filter((item) => item !== payment).flatMap((item) => budgetsWithinPayment(text, item, directory));
     const mentioned = findBudgets(text, directory);
+    const unclaimed = mentioned.filter((item) => !claimed.some((other) => other.id === item.id));
     const named = directory.budgets.find((item) => normalize(item.name) === normalize(payment.budget ?? "")) ?? null;
     const budget = named && mentioned.some((item) => item.id === named.id) ? named : null;
-    if (!budget && mentioned.length > 0) {
+    if (!budget && unclaimed.length > 0) {
       return ask(`Which budget is the payment to ${recipient.name} for: ${list(mentioned.map((item) => item.name))}?`);
     }
     const purpose = (payment.text?.trim() && has(text, payment.text) ? payment.text : text).trim().replace(/\s+/g, " ").slice(0, 400);

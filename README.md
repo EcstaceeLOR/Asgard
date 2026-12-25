@@ -35,7 +35,7 @@ You can also write an instruction, such as *"Pay Dev Freelance 2 USDC for the Pr
 
 It can pay without a separate approval only inside a limit the financial manager has signed: one budget, a maximum per payment, a total, and an end date. The Soroban contract stores and enforces that limit (`grant_mandate` and `agent_pay` in [`contracts/treasury`](contracts/treasury/src/lib.rs)), so a confused or tricked agent cannot spend past it. Everything else waits for approval.
 
-An AI model, when one is connected, only turns words into details. Asgard then checks that the payee and amount really appear in the message ([`src/domain/instruction.ts`](src/domain/instruction.ts)). The model never chooses the budget, approves a payment or holds a key.
+In the live app, Google Gemini reads the message and only turns words into details. Asgard then checks that the payee and amount really appear in the message ([`src/domain/instruction.ts`](src/domain/instruction.ts)). The model never chooses the budget, approves a payment or holds a key.
 
 Budget selection is ordinary, repeatable code ([`src/domain/allocation.ts`](src/domain/allocation.ts)). The same request and balances always give the same answer.
 
@@ -103,7 +103,7 @@ The contract enforces the money rules independently. If the API made a mistake, 
 - **The agent signs with that same server key**, not a separate one.
 - **The USDC is a test token** we issued on Testnet. It is not Circle's USDC.
 - **Payees and budgets are demo data.** There is no screen for creating them yet.
-- **No AI model is connected to the live demo yet.** The agent reads instructions with built-in rules, which need plainly worded requests.
+- **The AI runs on a free Gemini plan.** It can be busy or reach its limit. Built-in rules then read the message, and they need plainer wording. On that plan, Google may use the messages and the names of payees, budgets and spending types to improve its products.
 - **A payment that never reaches Stellar can stay "not confirmed".** If the network fails at the moment of sending, the money stays on hold and someone has to check it by hand.
 - **One organization per deployment.** Balances and history can be viewed without signing in.
 - The contract has not been audited. Do not use it with real money.

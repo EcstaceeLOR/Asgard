@@ -68,6 +68,32 @@ test("an AI reading is refused where the person's words do not support it", () =
     [{ ...good, amount: "10" }, { ...good, recipient: "Pixel Hub", amount: "5" }], directory)), /own amount/);
 });
 
+test("a budget named for one payment is not asked about for the others", () => {
+  const logo: ModelPayment = { recipient: "Pixel Hub", amount: "3", category: "design", budget: "Project Beta", text: "Pixel Hub finished the logo for Beta, send them 3 USDC" };
+  const servers: ModelPayment = { recipient: "Dev Freelance", amount: "2", category: "development", budget: null, text: "Dev Freelance needs 2 USDC for coding" };
+  const message = ["Pixel Hub finished the logo for Beta, send them 3 USDC, and Dev Freelance needs 2 USDC for coding"];
+  const read = payments(checkModelReading(message, [logo, servers], directory));
+  assert.deepEqual(read.map((item) => item.budgetId === null), [false, true]);
+  assert.doesNotMatch(read[1]?.purpose ?? "", /Beta/);
+
+  const shared = ["For Beta, pay Pixel Hub 3 USDC for the logo and Dev Freelance 2 USDC for coding"];
+  const unclear = checkModelReading(shared, [
+    { ...logo, text: "For Beta, pay Pixel Hub 3 USDC for the logo" }, { ...servers, text: "Dev Freelance 2 USDC for coding" },
+  ], directory);
+  assert.match(question(unclear), /Which budget/);
+});
+
+test("the reader tries an overloaded AI provider once more", async () => {
+  let calls = 0;
+  const content = JSON.stringify({ payments: [{ recipient: "Dev Freelance", amount: 5, category: "development" }] });
+  const result = await new InstructionReader({ baseUrl: "https://ai.example/v1", apiKey: "k", model: "m" }, async () => {
+    calls += 1;
+    return calls === 1 ? new Response("busy", { status: 503 }) : Response.json({ choices: [{ message: { content } }] });
+  }).read(["Pay Dev Freelance 5 USDC for the website"], directory);
+  assert.equal(calls, 2);
+  assert.equal(result.reader, "model");
+});
+
 test("the reader falls back to built-in rules when the AI provider fails", async () => {
   const provider = { baseUrl: "https://ai.example/v1", apiKey: "k", model: "m" };
   const message = ["Pay Dev Freelance 5 USDC for the website"];
