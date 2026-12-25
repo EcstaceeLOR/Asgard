@@ -22,7 +22,8 @@ import {
   X,
 } from "lucide-react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
+import { useNavigate } from "./page-transitions";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityTransaction,
@@ -110,12 +111,15 @@ export function NotificationLink() {
   );
 }
 
+/** Kept between pages so the badge does not blink on every page change. */
+let lastPendingCount = 0;
+
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const { profile, openOrgModal } = useWorkspace();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
-  const [pendingCount, setPendingCount] = useState(0);
+  const [pendingCount, setPendingCount] = useState(lastPendingCount);
 
   const refreshPending = useCallback(async () => {
     try {
@@ -125,6 +129,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       setPendingCount(0);
     }
   }, []);
+
+  useEffect(() => { lastPendingCount = pendingCount; }, [pendingCount]);
 
   useEffect(() => {
     void refreshPending();
@@ -225,7 +231,7 @@ interface PaletteResult {
 }
 
 function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const router = useRouter();
+  const navigate = useNavigate();
   const [query, setQuery] = useState("");
   const [treasury, setTreasury] = useState<TreasuryOverview | null>(null);
   const [activity, setActivity] = useState<TreasuryActivity | null>(null);
@@ -297,7 +303,7 @@ function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void 
 
   function choose(href: string) {
     onClose();
-    router.push(href);
+    navigate(href);
   }
 
   if (!open) return null;

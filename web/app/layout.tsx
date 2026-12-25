@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Inter, Plus_Jakarta_Sans } from "next/font/google";
 import { WorkspaceProvider } from "../lib/workspace";
+import { PageTransitions } from "./page-transitions";
 import "./globals.css";
 
 const body = Inter({ subsets: ["latin"], display: "swap", variable: "--font-inter" });
@@ -25,6 +26,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
   return (
     <html lang="en" className={`${body.variable} ${display.variable}`}>
       <body>
+        <PageTransitions />
         <WorkspaceProvider>{children}</WorkspaceProvider>
       </body>
     </html>

@@ -2,9 +2,20 @@
 
 This runbook deploys the contract, API, PostgreSQL schema, reconciliation worker, and Next.js frontend without treating simulated activity as settlement evidence.
 
+## Check a release before deploying it
+
+Pushing a version tag runs [`deployment.yml`](../.github/workflows/deployment.yml). It creates throwaway Testnet wallets, follows sections 3 and 4 below in an empty database, and then approves and sends real test payments. The run's summary links to the contract and the transactions.
+
+```bash
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+The check never touches the live contract or its keys. Railway (API) and Vercel (website) deploy the `main` branch on their own.
+
 ## 1. Build and verify
 
-Use Node.js 20 or newer, Rust with the `wasm32v1-none` target, PostgreSQL 16 or Supabase Postgres, and the Stellar CLI or Stellar SDK.
+Use Node.js 22 or newer, Rust with the `wasm32v1-none` target, PostgreSQL 16 or Supabase Postgres, and the Stellar CLI or Stellar SDK.
 
 ```bash
 npm ci
@@ -39,7 +50,7 @@ The signer must be funded on Testnet and is used as the contract deployer, appro
 ```bash
 stellar contract asset deploy \
   --asset "${TREASURY_ASSET_CODE}:${TREASURY_ASSET_ISSUER}" \
-  --source-account stelloc-testnet-deployer \
+  --source-account your-testnet-wallet \
   --network testnet
 stellar contract id asset --asset "${TREASURY_ASSET_CODE}:${TREASURY_ASSET_ISSUER}" --network testnet
 ```
@@ -58,9 +69,13 @@ npm run contract:deploy
 
 The deployment script builds the pinned WASM, uploads and deploys it, initializes the contract, enables the signer as approver and settlement operator, mirrors allocations, policies, recipients, and categories from PostgreSQL, and records the deployed contract and asset contract IDs in the database. It prints public deployment evidence only: contract ID, WASM hash, transaction hashes, ledger values, and explorer URLs.
 
-To fund the newly deployed treasury during the same run, set `TREASURY_DEPOSIT_AMOUNT` in asset base units. The signer must already hold that asset. A deployment will refuse to replace an existing contract unless `FORCE_REDEPLOY=1` is explicitly set.
+To fund the newly deployed treasury during the same run, set `TREASURY_DEPOSIT_AMOUNT` in asset base units. The signer must already hold that asset. A new installation can start with the placeholder `SOROBAN_CONTRACT_ID` from `.env.example`. A deployment will refuse to replace a contract that exists on the network unless `FORCE_REDEPLOY=1` is explicitly set.
 
 After deployment, set the printed contract ID as `SOROBAN_CONTRACT_ID` in the API runtime.
+
+### Update the contract later
+
+The contract keeps its address, budgets and funds when its code changes. Upload the new WASM, set its SHA-256 hash as `SOROBAN_WASM_HASH` on the API, and restart it. The Budgets page then asks the financial manager to sign the update. The server cannot make this change by itself.
 
 ## 4. Run the backend
 
@@ -121,7 +136,7 @@ curl -fsS https://asgard-api.example.com/healthz
 curl -fsS https://asgard-api.example.com/api/v1/treasury
 ```
 
-Then run the live Testnet flow from a controlled environment with the signer configured:
+Then run the live Testnet flow against a test contract. `ASGARD_LIVE_MANAGER_SECRET` is the key of that contract's manager, so never use a real one:
 
 ```bash
 ASGARD_INTEGRATION=1 ASGARD_LIVE_STELLAR=1 npm run integration:test
@@ -134,4 +149,4 @@ The smoke flow must return a real Stellar transaction hash, explorer URL, Soroba
 - Frontend: redeploy the previous Vercel deployment.
 - API: deploy the previous container image or tagged commit.
 - Database: restore the pre-release backup only after stopping the API.
-- Soroban: do not delete or rewrite a deployed contract. Pause the treasury or stop the API, preserve the contract ID and transaction evidence, and deploy a new contract only through an explicit migration plan.
+- Soroban: do not delete or rewrite a deployed contract. Pause the treasury or stop the API, preserve the contract ID and transaction evidence. To go back to earlier contract code, set its hash as `SOROBAN_WASM_HASH` and have the manager sign the update.
