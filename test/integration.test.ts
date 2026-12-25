@@ -300,10 +300,24 @@ async function submit(label: string, overrides: Record<string, unknown> = {}): P
   return data;
 }
 
+test("a backup amount is refused even though the money is there", { skip: !enabled }, async () => {
+  assert.ok(pool);
+  // 1,600 is left in the budget, but 1,500 of it is the backup amount.
+  await pool.query("UPDATE allocations SET limit_amount = reserved_amount + spent_amount + protected_reserve_floor + $2 WHERE id = $1", [ids.beta, amount(100)]);
+  try {
+    const refused = await submit("backup-over", { allocationId: ids.beta, amount: amount(101) });
+    assert.equal(refused.evaluation.outcome, "fail");
+    const allowed = await submit("backup-within", { allocationId: ids.beta, amount: amount(100) });
+    assert.equal(allowed.evaluation.outcome, "pass");
+  } finally {
+    await pool.query("UPDATE allocations SET limit_amount = $2 WHERE id = $1", [ids.beta, amount(15_000)]);
+  }
+});
+
 test("simultaneous requests cannot commit more than a budget has available", { skip: !enabled }, async () => {
   assert.ok(pool);
   const before = await balances(ids.beta);
-  await pool.query("UPDATE allocations SET limit_amount = reserved_amount + spent_amount + $2 WHERE id = $1", [ids.beta, amount(1_000)]);
+  await pool.query("UPDATE allocations SET limit_amount = reserved_amount + spent_amount + protected_reserve_floor + $2 WHERE id = $1", [ids.beta, amount(1_000)]);
   try {
     const results = await Promise.all([1, 2, 3, 4].map((n) => submit(`conflict-${n}`, { allocationId: ids.beta, amount: amount(600) })));
     assert.equal(results.filter((item) => item.evaluation.outcome === "pass").length, 1);

@@ -116,9 +116,9 @@ async function seed(): Promise<void> {
         id, treasury_id, allocation_key, name, description, limit_amount,
         protected_reserve_floor, reserved_amount, spent_amount, status, soroban_allocation_id
       ) VALUES
-        ($1, $4, 'alpha', 'Project Alpha', 'Arcadia Corp development budget', $5, 0, 0, 0, 'active', 1),
-        ($2, $4, 'beta', 'Project Beta', 'Lumos Labs project budget', $6, 0, 0, 0, 'active', 2),
-        ($3, $4, 'payroll', 'Payroll Reserve', 'Monthly salaries and benefits', $7, 0, 0, 0, 'active', 3)
+        ($1, $4, 'alpha', 'Project Alpha', 'Arcadia Corp development budget', $5, $8, 0, 0, 'active', 1),
+        ($2, $4, 'beta', 'Project Beta', 'Lumos Labs project budget', $6, $9, 0, 0, 'active', 2),
+        ($3, $4, 'payroll', 'Payroll Reserve', 'Monthly salaries and benefits', $7, $10, 0, 0, 'active', 3)
       ON CONFLICT (treasury_id, allocation_key) DO UPDATE SET
         name = EXCLUDED.name,
         description = EXCLUDED.description,
@@ -131,6 +131,10 @@ async function seed(): Promise<void> {
       amount(20_000n),
       amount(15_000n),
       amount(12_000n),
+      // Backup amounts that no payment can touch: a tenth of each budget.
+      amount(2_000n),
+      amount(1_500n),
+      amount(1_200n),
     ]);
 
     await client.query(`
@@ -156,7 +160,7 @@ async function seed(): Promise<void> {
         ($2, 1, $5, true, true),
         ($3, 1, $6, true, true)
       ON CONFLICT (allocation_id, version) DO NOTHING
-    `, [ids.alpha, ids.beta, ids.payroll, amount(5_000n), amount(5_000n), amount(12_000n)]);
+    `, [ids.alpha, ids.beta, ids.payroll, amount(5_000n), amount(5_000n), amount(10_800n)]);
 
     await client.query(`
       INSERT INTO audit_events (organization_id, entity_type, entity_id, event_type, source, payload)
