@@ -31,7 +31,7 @@ Agencies, studios and other small teams that run several projects at once and pa
 
 ### The payment agent
 
-You can also write an instruction, such as *"Pay Dev Freelance 2 USDC for the Project Alpha website"*. The agent finds the details, picks the budget, holds the money, and asks when something is missing.
+You can also write an instruction, on Overview or on the Agent page, such as *"Pay Dev Freelance 2 USDC for the Project Alpha website"*. The agent finds the details, picks the budget, holds the money, and asks when something is missing.
 
 It can pay without a separate approval only inside a limit the financial manager has signed: one budget, a maximum per payment, a total, and an end date. The Soroban contract stores and enforces that limit (`grant_mandate` and `agent_pay` in [`contracts/treasury`](contracts/treasury/src/lib.rs)), so a confused or tricked agent cannot spend past it. Everything else waits for approval.
 

@@ -28,6 +28,7 @@ import {
   formatMoney,
   networkLabel,
 } from "../lib/api";
+import { AskAsgard } from "./agent/ask";
 import { useWorkspace, WalletControl } from "../lib/workspace";
 import { AppShell, NotificationLink, SearchButton } from "./navigation";
 
@@ -35,10 +36,13 @@ export function Header({
   title,
   subtitle,
   eyebrow = "Asgard / Overview",
+  children,
 }: {
   title: ReactNode;
   subtitle: string;
   eyebrow?: string;
+  /** Shown between the title and the subtitle. */
+  children?: ReactNode;
 }) {
   const { profile } = useWorkspace();
   const name = profile.operatorName || "Admin";
@@ -48,6 +52,7 @@ export function Header({
       <div className="topbar-copy">
         <div className="eyebrow">{eyebrow}</div>
         <h1>{title}</h1>
+        {children}
         <p className="subtitle">{subtitle}</p>
       </div>
       <div className="topbar-actions">
@@ -379,7 +384,9 @@ export function OverviewPage() {
         eyebrow={orgName ? `Asgard / ${orgName}` : "Asgard / Overview"}
         title={<span className="greeting">Good day, <span>{displayName}</span></span>}
         subtitle={orgName ? `A simple view of ${orgName}'s money and budgets.` : "A simple view of your money and budgets."}
-      />
+      >
+        <AskAsgard asset={overview?.asset ?? null} onResult={() => setRetry((value) => value + 1)} />
+      </Header>
       {error ? (
         <ErrorPanel message={error} onRetry={() => setRetry((value) => value + 1)} />
       ) : !overview ? (
