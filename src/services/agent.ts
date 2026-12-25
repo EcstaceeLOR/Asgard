@@ -119,6 +119,7 @@ export class AgentService {
     actorId: string, workspace: Workspace, created: PaymentRequestMutationResult,
   ): Promise<Pick<AgentPaymentResult, "outcome" | "explanation" | "explorerUrl">> {
     const { paymentRequest } = created;
+    const budget = workspace.directory.budgets.find((item) => item.id === paymentRequest.allocationId)?.name ?? "this budget";
     const waiting = (reason: string) => ({
       outcome: "needs_approval" as const, explanation: `${reason} The money is on hold until the financial manager decides.`, explorerUrl: null,
     });
@@ -126,13 +127,13 @@ export class AgentService {
     if (!existing) {
       if (!await this.adapter?.manager().catch(() => null)) return waiting("The agent has no signed spending limit.");
       const limit = (await this.limits()).find((item) => item.allocationId === paymentRequest.allocationId);
-      if (!limit) return waiting("The agent has no signed spending limit for this budget.");
-      if (!limit.active) return waiting("The agent's spending limit for this budget has ended.");
+      if (!limit) return waiting(`The agent has no signed spending limit for ${budget}.`);
+      if (!limit.active) return waiting(`The agent's spending limit for ${budget} has ended or is used up.`);
       if (limit.scope === "manager" && workspace.role !== "admin") {
         return waiting("The agent's spending limit covers only the financial manager's own instructions.");
       }
       if (paymentRequest.amount > limit.maxPayment) return waiting("This is above the agent's limit for one payment.");
-      if (paymentRequest.amount > limit.totalLimit - limit.spent) return waiting("This is more than the agent has left to spend from this budget.");
+      if (paymentRequest.amount > limit.totalLimit - limit.spent) return waiting(`This is more than the agent has left to spend from ${budget}.`);
       if (!await this.settlements.payUnderMandate(paymentRequest.id)) return waiting("The contract did not let the agent make this payment.");
     }
     const settlement = existing ?? await this.settlements.get(actorId, paymentRequest.id);

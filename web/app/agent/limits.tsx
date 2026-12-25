@@ -13,7 +13,7 @@ function inDays(days: number): string {
 export function AgentLimits({ status, overview, onChanged }: { status: AgentStatus; overview: TreasuryOverview; onChanged: () => Promise<void> }) {
   const { role, signManagerAction } = useWorkspace();
   const { code, decimals } = overview.asset;
-  const [allocationId, setAllocationId] = useState(overview.allocations[0]?.id ?? "");
+  const [allocationId, setAllocationId] = useState("");
   const [each, setEach] = useState("");
   const [total, setTotal] = useState("");
   const [until, setUntil] = useState(() => inDays(7));
@@ -22,6 +22,7 @@ export function AgentLimits({ status, overview, onChanged }: { status: AgentStat
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const isManager = role === "admin";
+  const chosen = overview.allocations.find((item) => item.id === allocationId)?.name;
 
   async function run(work: () => Promise<unknown>, done: string) {
     setBusy(true);
@@ -44,7 +45,7 @@ export function AgentLimits({ status, overview, onChanged }: { status: AgentStat
       type: "grant_mandate", allocationId, scope,
       maxPayment: parseMoneyInput(each, decimals), totalLimit: parseMoneyInput(total, decimals),
       expiresAt: new Date(`${until}T23:59:59`).toISOString(),
-    }), "Limit signed. The agent can now pay within it.");
+    }), `Limit signed. The agent can now pay from ${chosen} within it.`);
   }
 
   return (
@@ -80,7 +81,8 @@ export function AgentLimits({ status, overview, onChanged }: { status: AgentStat
         <form className="agent-grant" onSubmit={grant}>
           <h3>Set a limit</h3>
           <label className="field"><span>Budget</span>
-            <select className="input" value={allocationId} onChange={(event) => setAllocationId(event.target.value)}>
+            <select className="input" value={allocationId} onChange={(event) => setAllocationId(event.target.value)} required>
+              <option value="">Choose a budget</option>
               {overview.allocations.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
             </select>
           </label>
@@ -102,7 +104,7 @@ export function AgentLimits({ status, overview, onChanged }: { status: AgentStat
             </select>
           </label>
           <button type="submit" className="btn btn-primary btn-full" disabled={busy}>
-            {busy && <Loader2 size={15} className="spin" aria-hidden="true" />}{busy ? "Waiting for your wallet…" : "Sign limit with my wallet"}
+            {busy && <Loader2 size={15} className="spin" aria-hidden="true" />}{busy ? "Waiting for your wallet…" : chosen ? `Sign limit for ${chosen}` : "Sign limit with my wallet"}
           </button>
           <p className="responsive-note">Signing a new limit replaces the old one for that budget and starts its total from zero.</p>
         </form>
