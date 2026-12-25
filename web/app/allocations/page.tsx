@@ -8,6 +8,7 @@ import {
 } from "../../lib/api";
 import { shareUsed } from "../../lib/share";
 import { useWorkspace } from "../../lib/workspace";
+import { ApprovalRule } from "../approval-rule";
 import { ErrorPanel, Header, LoadingPanel, StatusPill } from "../components";
 import { AppShell } from "../navigation";
 import { BackupAmount } from "./backup";
@@ -150,7 +151,7 @@ export default function BudgetsPage() {
               {details.policy ? (
                 <div className="policy-list">
                   <div className="policy-item"><Check size={17} aria-hidden="true" /><span>One payment can be up to {money(details.policy.maxSinglePaymentAmount)}</span></div>
-                  <div className="policy-item"><Check size={17} aria-hidden="true" /><span>{details.policy.requiresApproval ? "The financial manager must approve" : "No approval needed"}</span></div>
+                  <div className="policy-item"><Check size={17} aria-hidden="true" /><span><ApprovalRule allocationId={details.allocation.id} required={details.policy.requiresApproval} asset={asset} /></span></div>
                   <div className="policy-item"><LockKeyhole size={17} aria-hidden="true" /><span>{asBigInt(details.allocation.protectedReserveFloor) > 0n ? `${money(details.allocation.protectedReserveFloor)} is locked as a backup amount` : "No backup amount is locked"}</span></div>
                 </div>
               ) : <div className="empty-state compact">No spending rules are set for this budget.</div>}

@@ -31,6 +31,7 @@ import {
   networkLabel,
 } from "../lib/api";
 import { AskAsgard } from "./agent/ask";
+import { ApprovalRule } from "./approval-rule";
 import { shareUsed } from "../lib/share";
 import { useWorkspace, WalletControl } from "../lib/workspace";
 import { AppShell, NotificationLink, SearchButton } from "./navigation";
@@ -281,7 +282,8 @@ function TransactionList({ transactions, decimals, code }: { transactions: Activ
   );
 }
 
-function PolicyPanel({ allocations, details, code, decimals }: { allocations: Allocation[]; details: AllocationDetails | null; code: string; decimals: number }) {
+function PolicyPanel({ allocations, details, asset }: { allocations: Allocation[]; details: AllocationDetails | null; asset: TreasuryOverview["asset"] }) {
+  const { code, decimals } = asset;
   const protectedCount = allocations.filter((allocation) => asBigInt(allocation.protectedReserveFloor) > 0n).length;
   return (
     <aside className="panel panel-pad policy-panel">
@@ -301,7 +303,7 @@ function PolicyPanel({ allocations, details, code, decimals }: { allocations: Al
           </div>
           <div className="policy-item">
             <Check size={16} aria-hidden="true" />
-            <span>{details.policy.requiresApproval ? "The financial manager must approve before money is sent." : "No approval is needed for this budget."}</span>
+            <span><ApprovalRule allocationId={details.allocation.id} required={details.policy.requiresApproval} asset={asset} /></span>
           </div>
           <div className="policy-item">
             <Check size={16} aria-hidden="true" />
@@ -454,7 +456,7 @@ export function OverviewPage() {
                 )}
               </div>
             </section>
-            <PolicyPanel allocations={overview.allocations} details={selectedDetails} code={overview.asset.code} decimals={overview.asset.decimals} />
+            <PolicyPanel allocations={overview.allocations} details={selectedDetails} asset={overview.asset} />
           </div>
 
           <div className="overview-lower">

@@ -13,6 +13,7 @@ import {
 } from "../../lib/api";
 import { useWorkspace } from "../../lib/workspace";
 import { AppShell } from "../navigation";
+import { ApprovalRule } from "../approval-rule";
 import { ErrorPanel, Header, LoadingPanel, StatusPill } from "../components";
 
 interface PaymentResult {
@@ -230,7 +231,7 @@ export default function PaymentsPage() {
           {details?.policy ? (
             <div className="policy-list">
               <div className="policy-item"><CheckCircle2 size={16} aria-hidden="true" /><span>Most one payment can be {formatMoney(details.policy.maxSinglePaymentAmount, overview.asset.decimals, overview.asset.code)}</span></div>
-              <div className="policy-item"><CheckCircle2 size={16} aria-hidden="true" /><span>{details.policy.requiresApproval ? "The financial manager must approve before money is sent" : "No approval needed"}</span></div>
+              <div className="policy-item"><CheckCircle2 size={16} aria-hidden="true" /><span><ApprovalRule allocationId={details.allocation.id} required={details.policy.requiresApproval} asset={overview.asset} /></span></div>
               <div className="policy-item"><CheckCircle2 size={16} aria-hidden="true" /><span>{BigInt(details.allocation.protectedReserveFloor) > 0n ? "A backup amount is kept safe in this budget" : "No backup amount is set"}</span></div>
             </div>
           ) : (
