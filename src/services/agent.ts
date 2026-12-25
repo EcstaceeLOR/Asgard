@@ -3,7 +3,7 @@ import { ApiError } from "../api/errors.js";
 import type { Directory, PaymentDraft } from "../domain/instruction.js";
 import type { AllocationSelection } from "../domain/types.js";
 import type { SorobanSettlementAdapter } from "../stellar/types.js";
-import type { InstructionReader } from "./ai-reader.js";
+import type { InstructionReader, Remaining } from "./ai-reader.js";
 import type { MandateScope } from "./manager-actions.js";
 import type { PaymentRequestMutationResult, PaymentRequestService } from "./payment-requests.js";
 import type { SettlementService } from "./settlement.js";
@@ -23,7 +23,7 @@ export interface AgentPaymentResult {
 
 export type AgentReply =
   | { kind: "question"; question: string; restart: boolean; about?: string; reader: "model" | "built_in" }
-  | { kind: "result"; payments: AgentPaymentResult[]; reader: "model" | "built_in" };
+  | { kind: "result"; payments: AgentPaymentResult[]; reader: "model" | "built_in"; remaining?: Remaining };
 
 export interface AgentLimit {
   allocationId: string;
@@ -69,21 +69,29 @@ export class AgentService {
     return { reader: this.reader.mode, walletSigning: manager !== null, limits: manager ? await this.limits() : [] };
   }
 
-  async instruct(actorId: string, instructionId: string, messages: readonly string[]): Promise<AgentReply> {
+  /** `only` lists the payees still waiting, when the other payments in the message were already carried out. */
+  async instruct(actorId: string, instructionId: string, messages: readonly string[], only: readonly string[] | null = null): Promise<AgentReply> {
     if (messages.length === 0 || messages.length > MAX_MESSAGES || messages.join("").length > MAX_LENGTH) {
       throw new ApiError(400, "INVALID_INPUT", `Please keep the instruction under ${MAX_LENGTH} characters`);
     }
     const workspace = await this.loadWorkspace(actorId);
     this.limitRate(actorId);
-    const { reading, reader } = await this.reader.read(messages, workspace.directory);
+    const { reading, reader, remaining } = await this.reader.read(messages, workspace.directory);
     if (reading.kind === "question") return { ...reading, reader };
+    if (only && (reading.payments.length > only.length || !reading.payments.every((item) => only.includes(item.recipientId)))) {
+      const names = workspace.directory.recipients.filter((item) => only.includes(item.id)).map((item) => item.name).join(" and ");
+      return {
+        kind: "question", restart: true, reader,
+        question: `I already handled the other payment in that message, so I stopped to avoid paying twice. Please send only the payment to ${names}.`,
+      };
+    }
 
     const payments: AgentPaymentResult[] = [];
     // One at a time, so each payment sees the holds placed by the one before it.
     for (const [index, draft] of reading.payments.entries()) {
       payments.push(await this.carryOut(actorId, workspace, draft, `agent-${instructionId}-${index}`, messages, reader));
     }
-    return { kind: "result", payments, reader };
+    return { kind: "result", payments, reader, ...(remaining ? { remaining } : {}) };
   }
 
   private async carryOut(

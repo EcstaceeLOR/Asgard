@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { checkModelReading, readInstruction, splitAnswers, type Directory, type InstructionReading } from "../domain/instruction.js";
-import { checkSpelling } from "../domain/spelling.js";
+import { checkSpelling, independentParts } from "../domain/spelling.js";
 import { normalizeWording } from "../domain/wording.js";
 
 export interface AiProvider {
@@ -14,6 +14,15 @@ export interface ReadResult {
   reading: InstructionReading;
   /** "model" when an AI provider read the text, "built_in" when Asgard's own rules did. */
   reader: "model" | "built_in";
+  /** Payments from the same message that still need an answer, while the ones in `reading` can go ahead. */
+  remaining?: Remaining;
+}
+
+export interface Remaining {
+  message: string;
+  question: string;
+  about?: string;
+  recipientIds: string[];
 }
 
 /** Models sometimes leave out the outer object and send only the list. */
@@ -47,7 +56,33 @@ export class InstructionReader {
     return this.provider ? "model" : "built_in";
   }
 
-  async read(original: readonly string[], directory: Directory): Promise<ReadResult> {
+  /** One unclear payment does not hold up the clear ones in the same message. */
+  async read(messages: readonly string[], directory: Directory): Promise<ReadResult> {
+    const whole = await this.readTogether(messages, directory);
+    const { reading } = whole;
+    if (reading.kind !== "question" || messages.length !== 1) return whole;
+    const parts = independentParts(normalizeWording(messages[0] ?? "", directory), directory) ?? [];
+    const misspelt = parts.some((part) => part.misspelt);
+    const waiting = parts.filter((part) => misspelt ? part.misspelt : part.recipient === reading.about);
+    const clear = parts.filter((part) => !waiting.includes(part));
+    if (waiting.length === 0 || clear.length === 0) return whole;
+
+    const message = waiting.map((part) => part.text).join(" and ");
+    const asked = (await this.readTogether([message], directory)).reading;
+    if (asked.kind !== "question" || asked.restart) return whole;
+    const ready = await this.readTogether([clear.map((part) => part.text).join(" and ")], directory);
+    if (ready.reading.kind !== "payments" || ready.reading.payments.length !== clear.length
+      || !ready.reading.payments.every((payment, index) => payment.recipientId === clear[index]?.recipientId)) return whole;
+    return {
+      ...ready,
+      remaining: {
+        message, question: `About the rest of your message: ${asked.question}`, ...(asked.about ? { about: asked.about } : {}),
+        recipientIds: waiting.map((part) => part.recipientId),
+      },
+    };
+  }
+
+  private async readTogether(original: readonly string[], directory: Directory): Promise<ReadResult> {
     const spelling = checkSpelling(original.map((message) => normalizeWording(message, directory)), directory);
     if (spelling.kind === "question") return { reading: spelling, reader: "built_in" };
     const { messages } = spelling;

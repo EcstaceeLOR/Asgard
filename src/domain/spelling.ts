@@ -1,4 +1,4 @@
-import { findAmounts, findBudgets, findRecipients, GENERIC_BUDGET_WORDS, split, type Directory } from "./instruction.js";
+import { blocker, findAmounts, findBudgets, findRecipients, GENERIC_BUDGET_WORDS, split, type Directory } from "./instruction.js";
 
 interface Correction {
   written: string;
@@ -76,13 +76,46 @@ function budgetCorrections(text: string, directory: Directory): Correction[] {
   return found;
 }
 
-function apply(text: string, corrections: readonly Correction[]): string {
+function apply(text: string, corrections: readonly Correction[], mark = ""): string {
   return corrections.reduce((current, item) => current.replace(
-    new RegExp(String.raw`(?<!\w)${item.written.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?!\w)`, "g"), item.replacement), text);
+    new RegExp(String.raw`(?<!\w)${item.written.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?!\w)`, "g"), item.replacement + mark), text);
 }
 
 function unique(corrections: readonly Correction[]): Correction[] {
   return corrections.filter((item, index) => corrections.findIndex((other) => other.written === item.written && other.meant === item.meant) === index);
+}
+
+export interface InstructionPart {
+  /** As the person wrote it, so a misspelt name is still asked about. */
+  text: string;
+  recipientId: string;
+  recipient: string;
+  misspelt: boolean;
+}
+
+/**
+ * Splits an instruction into payments that do not depend on each other, or returns null. Each must
+ * have its own payee and amount, and its own budget unless none is named anywhere.
+ */
+export function independentParts(text: string, directory: Directory): InstructionPart[] | null {
+  if (blocker(text, directory)) return null;
+  const payees = unique(payeeCorrections(text, directory));
+  const corrections = [...payees, ...unique(budgetCorrections(apply(text, payees), directory))];
+  if (new Set(corrections.map((item) => item.written.toLowerCase())).size !== corrections.length) return null;
+  // The mark shows which names were corrected. It is a character nobody types, and is removed below.
+  const mark = "\uE000";
+  const marked = apply(text, corrections, mark);
+  const budgetsNamed = findBudgets(marked, directory).length > 0;
+  const parts: InstructionPart[] = [];
+  for (const part of split(marked, directory)) {
+    const [recipient, ...others] = findRecipients(part, directory);
+    if (!recipient || others.length > 0 || findAmounts(part, directory).length !== 1) return null;
+    if (budgetsNamed && findBudgets(part, directory).length !== 1) return null;
+    if (parts.some((item) => item.recipientId === recipient.id)) return null;
+    const original = corrections.reduce((current, item) => current.replaceAll(item.replacement + mark, item.written), part);
+    parts.push({ text: original, recipientId: recipient.id, recipient: recipient.name, misspelt: part.includes(mark) });
+  }
+  return parts.length > 1 ? parts : null;
 }
 
 export type SpellingCheck =
@@ -114,7 +147,7 @@ export function checkSpelling(messages: readonly string[], directory: Directory)
     const question = `Did you mean ${meant.length < 2 ? meant.join("") : `${meant.slice(0, -1).join(", ")} and ${meant.at(-1)}`}? Reply "yes" to continue.`;
     const reply = queue.shift()?.trim();
     if (reply === undefined) return { kind: "question", restart: false, question };
-    if (NO.test(reply)) return { kind: "question", restart: true, question: "OK, nothing was paid. Please send the whole instruction again with the full names." };
+    if (NO.test(reply)) return { kind: "question", restart: true, question: "OK, I won't make that payment. Please send it again with the full names." };
     const named = [...findRecipients(reply, directory), ...findBudgets(reply, directory)].map((item) => item.name);
     const amounts = findAmounts(reply, directory).length;
     if (amounts > 0 && amounts >= findAmounts(text, directory).length) {

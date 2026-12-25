@@ -154,6 +154,7 @@ export type AgentReply =
       selection: { reason: string; considered: Array<{ allocationId: string; name: string; eligible: boolean; reasons: string[] }> } | null;
       explorerUrl: string | null;
     }>;
+    remaining?: { message: string; question: string; about?: string; recipientIds: string[] };
   };
 
 export type ManagerAction =

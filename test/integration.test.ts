@@ -443,6 +443,30 @@ test("the agent asks, holds money and waits, but never pays without a signed lim
   failure(await api("/api/v1/wallet-actions", { ...actor, method: "POST", body: unlock }), 403, "FORBIDDEN");
 });
 
+test("a clear payment goes ahead while a misspelt one waits, and is never repeated", { skip: !enabled }, async () => {
+  const actor = { actor: ids.requester };
+  const text = "Pay Dev Freelance 3 USDC for the Beta website and pay pivel hub 2 USDC for the Beta logo";
+  const send = async (messages: string[], only?: string[]) => {
+    const reply = success(await api<AgentReply & { remaining?: { message: string; question: string; recipientIds: string[] } }>("/api/v1/agent/instructions", {
+      ...actor, method: "POST", body: { instructionId: randomUUID(), messages, ...(only ? { only } : {}) },
+    }));
+    createdPaymentIds.push(...(reply.payments ?? []).map((item) => item.paymentRequestId));
+    return reply;
+  };
+  const start = (await balances(ids.beta)).reserved;
+  const first = await send([text]);
+  assert.deepEqual(first.payments?.map((item) => item.outcome), ["needs_approval"]);
+  assert.match(first.remaining?.question ?? "", /Did you mean Pixel Hub/);
+  assert.equal((await balances(ids.beta)).reserved - start, BigInt(amount(3)));
+
+  const { message = "", recipientIds = [] } = first.remaining ?? {};
+  const repeated = await send([message, text.replace("pivel", "pixel")], recipientIds);
+  assert.match(repeated.question ?? "", /avoid paying twice/);
+  assert.equal((await balances(ids.beta)).reserved - start, BigInt(amount(3)));
+  assert.equal((await send([message, "yes"], recipientIds)).payments?.length, 1);
+  assert.equal((await balances(ids.beta)).reserved - start, BigInt(amount(5)));
+});
+
 test("a backup amount changes only when the contract accepted the manager's signature", { skip: !enabled }, async () => {
   assert.ok(pool);
   const db = pool;

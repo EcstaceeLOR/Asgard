@@ -170,7 +170,7 @@ test("an answer about one of several payments completes only that payment", asyn
   // Without the AI, and when the whole instruction is sent again instead of an answer.
   const rules = new InstructionReader(null);
   const vague = "Pay Pixel Hub 200 USDC for the Alpha work and pay Dev Freelance 50 USDC for the Beta website";
-  const first = (await rules.read([vague], directory)).reading;
+  const first = readInstruction([vague], directory);
   assert.ok(first.kind === "question" && !first.restart && first.about === "Pixel Hub", show(first));
   assert.deepEqual(summary((await rules.read([vague, "Pixel Hub: design"], directory)).reading), [["pixel", 200n, "design", "alpha"], ["dev", 50n, "development", "beta"]]);
   assert.deepEqual(summary((await rules.read([vague, `Pixel Hub: ${both}`], directory)).reading), expected);
@@ -186,19 +186,19 @@ test("a misspelt payee or budget is confirmed before anything is paid", async ()
   const read = async (...messages: string[]) => (await rules.read(messages, directory)).reading;
   const typo = "Pay 5 usdc to dev freelance for beta code fixes and pay 15 usdc to pivel hub for alphs frontend redirection";
   const right = [["dev", 5n, "development", "beta"], ["pixel", 15n, "development", "alpha"]];
-  const asked = await read(typo);
-  assert.equal(question(asked), 'Did you mean Pixel Hub and Project Alpha? Reply "yes" to continue.');
+  const asked = await read(typo.replace("dev freelance", "dev frelance"));
+  assert.equal(question(asked).replace("Dev Freelance, ", ""), 'Did you mean Pixel Hub and Project Alpha? Reply "yes" to continue.');
   assert.ok(asked.kind === "question" && !asked.restart);
   for (const yes of ["yes", "Yes please", "ok", "Pixel Hub, Project Alpha"]) assert.deepEqual(summary(await read(typo, yes)), right, yes);
   assert.deepEqual(summary(await read(typo, typo.replace("pivel", "pixel").replace("alphs", "alpha"))), right);
   assert.match(question(await read(typo, "maybe")), /Did you mean/);
-  assert.match(question(await read(typo, "no")), /nothing was paid/);
+  assert.match(question(await read(typo, "no")), /won't make that payment/);
   assert.match(question(await read(typo, "yes but only 10")), /Did you mean/);
 
   const cases: Array<[string, RegExp]> = [
     ["Pay pixle hub 5 USDC for the logo", /Pixel Hub\?/], ["Pay devfreelanc 5 USDC for code", /Dev Freelance\?/],
     ["Pay pixel 5 USDC for the logo", /Pixel Hub\?/], ["Pay Dev Freelance 5 USDC for the alpa website", /Project Alpha\?/],
-    ["Pay Dev Freelance 5 USDC for the Alpha website and Pixel Hub 5 USDC for the alpah logo", /Project Alpha\?/],
+    ["Pay Dev Freelance 5 USDC for the Alpha website and Pixel Hub 5 USDC and 6 USDC for the alpah logo", /Project Alpha\?/],
   ];
   for (const [text, expectedQuestion] of cases) assert.match(question(await read(text)), expectedQuestion, text);
 });
@@ -209,4 +209,33 @@ test("ordinary words are not mistaken for misspelt names", async () => {
     "Pay Dev Freelance 5 USDC for the best meta website", "Pay Pixel Hub 5 USDC for the Beta logo",
     "Pay Cloud Stack 5 USDC for the move to cloud hosting", "Pay Dev Freelance 5 USDC for the full stack app",
   ]) assert.equal((await rules.read([text], directory)).reading.kind, "payments", text);
+});
+
+test("one unclear payment does not hold up the clear ones, and is never paid without an answer", async () => {
+  const rules = new InstructionReader(null);
+  const typo = "Pay 5 usdc to dev freelance for alpha code fixes and pay 15 usdc to pivel hub for alphs frontend redirection";
+  const result = await rules.read([typo], directory);
+  assert.deepEqual(summary(result.reading), [["dev", 5n, "development", "alpha"]]);
+  assert.match(result.remaining?.question ?? "", /Did you mean Pixel Hub and Project Alpha\?/);
+  assert.deepEqual(result.remaining?.recipientIds, ["pixel"]);
+  const rest = await rules.read([result.remaining?.message ?? "", "yes"], directory);
+  assert.deepEqual(summary(rest.reading), [["pixel", 15n, "development", "alpha"]]);
+  assert.equal(rest.remaining, undefined);
+
+  // The same applies to any other missing detail about one payment.
+  const vague = await rules.read(["Pay Pixel Hub 200 USDC for the Alpha work and pay Dev Freelance 50 USDC for the Beta website"], directory);
+  assert.deepEqual(summary(vague.reading), [["dev", 50n, "development", "beta"]]);
+  assert.deepEqual(summary((await rules.read([vague.remaining?.message ?? "", "design"], directory)).reading), [["pixel", 200n, "design", "alpha"]]);
+
+  // When the payments may share a detail, everything waits.
+  for (const text of [
+    "For Beta, pay Dev Freelance 5 USDC for code and pivel hub 3 USDC for the logo",
+    "Pay Dev Freelance 5 USDC for the Beta website and pivel hub 3 USDC for the logo",
+    "Pay Dev Freelance 5 USDC for the Beta website and Dev Frelance 3 USDC for the Alpha website",
+    "Pay Dev Freelance 5 USDC for the Beta website and pivel hub 3 USDC for the Alpha logo if it is ready",
+  ]) {
+    const held = await rules.read([text], directory);
+    assert.equal(held.reading.kind, "question", text);
+    assert.equal(held.remaining, undefined, text);
+  }
 });

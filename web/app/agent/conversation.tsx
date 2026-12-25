@@ -22,6 +22,8 @@ export function useAgentConversation(onResult: () => void) {
   const [open, setOpen] = useState<string[]>([]);
   /** The payee the last question was about, when there are several payments. */
   const [about, setAbout] = useState<string | null>(null);
+  /** Payees still waiting, when the other payments in the message were already carried out. */
+  const [only, setOnly] = useState<string[] | null>(null);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -36,10 +38,17 @@ export function useAgentConversation(onResult: () => void) {
     setText("");
     setTurns((current) => [...current, { from: "you", text: message }]);
     try {
-      const reply = await apiPost<AgentReply>("/api/v1/agent/instructions", { instructionId: crypto.randomUUID(), messages });
+      const reply = await apiPost<AgentReply>("/api/v1/agent/instructions", { instructionId: crypto.randomUUID(), messages, ...(open.length > 0 && only ? { only } : {}) });
       setTurns((current) => [...current, { from: "agent", reply }]);
-      setOpen(reply.kind === "question" && !reply.restart ? messages : []);
-      setAbout(reply.kind === "question" ? reply.about ?? null : null);
+      if (reply.kind === "question") {
+        setOpen(reply.restart ? [] : messages);
+        setAbout(reply.about ?? null);
+        if (open.length === 0 || reply.restart) setOnly(null);
+      } else {
+        setOpen(reply.remaining ? [reply.remaining.message] : []);
+        setAbout(reply.remaining?.about ?? null);
+        setOnly(reply.remaining?.recipientIds ?? null);
+      }
       if (reply.kind === "result") {
         window.dispatchEvent(new CustomEvent("asgard:data-changed"));
         onResult();
@@ -100,6 +109,9 @@ export function AgentTurns({ conversation, asset }: { conversation: AgentConvers
               </article>
             );
           })}
+          {turn.reply.remaining && (
+            <p className="agent-ask"><HelpCircle size={18} aria-hidden="true" /><span>{turn.reply.remaining.question}</span></p>
+          )}
         </div>
       ))}
       {busy && <p className="agent-ask"><Loader2 size={18} className="spin" aria-hidden="true" /><span>Reading it, checking budgets and holding the money. This can take up to 30 seconds.</span></p>}

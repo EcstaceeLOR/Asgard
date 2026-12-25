@@ -102,7 +102,7 @@ function findCategories(text: string, directory: Directory): Directory["categori
 }
 
 /** Reasons to stop before looking for details at all. */
-function blocker(text: string, directory: Directory): InstructionReading | null {
+export function blocker(text: string, directory: Directory): InstructionReading | null {
   const ask = (question: string): InstructionReading => ({ kind: "question", question, restart: true });
   const foreign = text.match(/€|£|₦|\b(eur|euros?|gbp|pounds?|ngn|naira|xlm|btc|eth)\b/i);
   if (foreign) return ask(`Asgard pays in ${directory.assetCode}. How much should I pay in ${directory.assetCode}?`);

@@ -282,7 +282,11 @@ export function createApiServer(dependencies: ApiServerDependencies): Server {
         if (!Array.isArray(body.messages) || !body.messages.every((item): item is string => typeof item === "string" && item.trim() !== "")) {
           throw new ApiError(400, "INVALID_INPUT", "messages must be a list of non-empty strings");
         }
-        const reply = await dependencies.agentService.instruct(actor, requiredUuid(body, "instructionId"), body.messages);
+        const { only } = body;
+        if (only !== undefined && (!Array.isArray(only) || !only.every((item): item is string => typeof item === "string" && UUID_PATTERN.test(item)))) {
+          throw new ApiError(400, "INVALID_INPUT", "only must be a list of payee IDs");
+        }
+        const reply = await dependencies.agentService.instruct(actor, requiredUuid(body, "instructionId"), body.messages, only ?? null);
         sendJson(response, 200, successResponse(reply, requestId), requestId);
         return;
       }

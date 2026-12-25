@@ -73,6 +73,8 @@ You can also write an instruction, on Overview or on the Agent page, such as *"P
 
 It can pay without a separate approval only inside a limit the financial manager has signed: one budget, a maximum per payment, a total, and an end date. The Soroban contract stores and enforces that limit (`grant_mandate` and `agent_pay` in [`contracts/treasury`](contracts/treasury/src/lib.rs)), so a confused or tricked agent cannot spend past it. Everything else waits for approval.
 
+If a payee or budget is misspelt, the agent asks "Did you mean Pixel Hub?" and waits for a yes. When a message has several payments, the clear ones go ahead and the agent asks only about the rest.
+
 In the live app, Google Gemini reads the message and only turns words into details. Asgard then checks that the payee and amount really appear in the message ([`src/domain/instruction.ts`](src/domain/instruction.ts)). The model never chooses the budget, approves a payment or holds a key.
 
 Budget selection is ordinary, repeatable code ([`src/domain/allocation.ts`](src/domain/allocation.ts)). The same request and balances always give the same answer.
