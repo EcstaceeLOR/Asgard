@@ -29,6 +29,7 @@ import {
   networkLabel,
 } from "../lib/api";
 import { AskAsgard } from "./agent/ask";
+import { BackupAmount } from "./allocations/backup";
 import { shareUsed } from "../lib/share";
 import { useWorkspace, WalletControl } from "../lib/workspace";
 import { AppShell, NotificationLink, SearchButton } from "./navigation";
@@ -302,7 +303,7 @@ function PolicyPanel({ allocations, details, code, decimals }: { allocations: Al
           </div>
           <div className="policy-item">
             <Check size={16} aria-hidden="true" />
-            <span>{details.policy.enforceReserveFloor ? "A backup amount is kept safe in this budget." : "No backup amount is set for this budget."}</span>
+            <span>{asBigInt(details.allocation.protectedReserveFloor) > 0n ? `${formatMoney(details.allocation.protectedReserveFloor, decimals, code)} is kept safe as a backup amount.` : "No backup amount is set for this budget."}</span>
           </div>
         </div>
       ) : (
@@ -517,7 +518,7 @@ export function AllocationsPage() {
         }
       });
     return () => controller.abort();
-  }, [selectedId]);
+  }, [selectedId, retry]);
 
   if (error) {
     return (
@@ -612,11 +613,12 @@ export function AllocationsPage() {
                   <div className="policy-list" style={{ marginTop: 12 }}>
                     <div className="policy-item"><LockKeyhole size={16} aria-hidden="true" /><span>Most one payment can be {formatMoney(details.policy.maxSinglePaymentAmount, overview.asset.decimals, overview.asset.code)}</span></div>
                     <div className="policy-item"><Check size={16} aria-hidden="true" /><span>{details.policy.requiresApproval ? "The financial manager must approve" : "No approval needed"}</span></div>
-                    <div className="policy-item"><Check size={16} aria-hidden="true" /><span>{details.policy.enforceReserveFloor ? `Backup amount kept safe: ${formatMoney(details.allocation.protectedReserveFloor, overview.asset.decimals, overview.asset.code)}` : "No backup amount is set"}</span></div>
+                    <div className="policy-item"><Check size={16} aria-hidden="true" /><span>{asBigInt(details.allocation.protectedReserveFloor) > 0n ? `Backup amount kept safe: ${formatMoney(details.allocation.protectedReserveFloor, overview.asset.decimals, overview.asset.code)}` : "No backup amount is set"}</span></div>
                   </div>
                 ) : (
                   <div className="empty-state compact">No spending rules are set for this budget.</div>
                 )}
+                <BackupAmount key={details.allocation.id} allocation={details.allocation} asset={overview.asset} onChanged={() => setRetry((value) => value + 1)} />
               </div>
               <div className="detail-section">
                 <h3>Types of spending</h3>

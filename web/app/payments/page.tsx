@@ -231,7 +231,7 @@ export default function PaymentsPage() {
             <div className="policy-list">
               <div className="policy-item"><CheckCircle2 size={16} aria-hidden="true" /><span>Most one payment can be {formatMoney(details.policy.maxSinglePaymentAmount, overview.asset.decimals, overview.asset.code)}</span></div>
               <div className="policy-item"><CheckCircle2 size={16} aria-hidden="true" /><span>{details.policy.requiresApproval ? "The financial manager must approve before money is sent" : "No approval needed"}</span></div>
-              <div className="policy-item"><CheckCircle2 size={16} aria-hidden="true" /><span>{details.policy.enforceReserveFloor ? "A backup amount is kept safe in this budget" : "No backup amount is set"}</span></div>
+              <div className="policy-item"><CheckCircle2 size={16} aria-hidden="true" /><span>{BigInt(details.allocation.protectedReserveFloor) > 0n ? "A backup amount is kept safe in this budget" : "No backup amount is set"}</span></div>
             </div>
           ) : (
             <div className="empty-state compact">{detailsLoading ? "Loading rules…" : details ? "No spending rules are set for this budget." : "Asgard checks every budget and picks one that fits. If you name a budget in “What is it for?”, only that budget is used."}</div>

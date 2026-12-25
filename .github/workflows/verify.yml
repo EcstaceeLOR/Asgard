@@ -39,9 +39,6 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32v1-none
       - run: npm ci
       - run: npm --prefix web ci
       - run: npm run db:migrate
@@ -51,6 +48,14 @@ jobs:
       - run: npm run build
       - run: npm run web:build
       - run: npm run integration:test
+
+  contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32v1-none
       - run: cargo test -p asgard-treasury --locked
       - run: cargo build -p asgard-treasury --target wasm32v1-none --release --locked
       - uses: actions/upload-artifact@v4

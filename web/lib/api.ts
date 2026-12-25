@@ -159,7 +159,8 @@ export type AgentReply =
 export type ManagerAction =
   | { type: "approve_payment"; paymentRequestId: string }
   | { type: "grant_mandate"; allocationId: string; maxPayment: string; totalLimit: string; expiresAt: string; scope: "manager" | "members" }
-  | { type: "revoke_mandate"; allocationId: string };
+  | { type: "revoke_mandate"; allocationId: string }
+  | { type: "set_backup_amount"; allocationId: string; amount: string; reason: string };
 
 export interface ManagerActionResult {
   transactionHash: string;

@@ -37,6 +37,7 @@ The second check protects the configured reserve floor from ordinary payments.
 - `initialize`
 - `create_allocation`
 - `configure_allocation`
+- `set_backup_amount` (financial manager only)
 - `set_payment_limit`
 - `set_recipient_approval`
 - `set_allocation_recipient`

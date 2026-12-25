@@ -145,12 +145,20 @@ export class SorobanContractAdapter implements SorobanSettlementAdapter {
       : null;
   }
 
+  async backupAmount(allocationId: number): Promise<bigint | null> {
+    const value = await this.read("get_allocation", [nativeToScVal(allocationId, { type: "u32" })]) as
+      { protected_reserve_floor?: unknown } | null;
+    return typeof value?.protected_reserve_floor === "bigint" ? value.protected_reserve_floor : null;
+  }
+
   async prepareForWallet(wallet: string, call: ManagerCall): Promise<WalletTransaction> {
     const manager = nativeToScVal(wallet, { type: "address" });
     const args = call.method === "approve"
       ? [manager, nativeToScVal(call.requestId, { type: "bytes" })]
       : call.method === "revoke_mandate"
         ? [manager, nativeToScVal(call.allocationId, { type: "u32" })]
+        : call.method === "set_backup_amount"
+        ? [manager, nativeToScVal(call.allocationId, { type: "u32" }), nativeToScVal(call.amount, { type: "i128" })]
         : [
           manager,
           nativeToScVal(call.allocationId, { type: "u32" }),

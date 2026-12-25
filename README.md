@@ -99,7 +99,7 @@ The contract enforces the money rules independently. If the API made a mistake, 
 
 ## What is not finished
 
-- **The server key still sets up budgets.** It cannot approve payments or change the agent's limits, but it can edit budget limits and the list of approved payees in the contract. It also places holds.
+- **The server key still sets up budgets.** It cannot approve payments or change the agent's limits, but it can create budgets and edit the list of approved payees in the contract. It cannot change the total or the backup amount of an existing budget. It also places holds.
 - **The agent signs with that same server key**, not a separate one.
 - **The USDC is a test token** we issued on Testnet. It is not Circle's USDC.
 - **Payees and budgets are demo data.** There is no screen for creating them yet.

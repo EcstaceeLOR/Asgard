@@ -3636,3 +3636,5 @@ html { scroll-behavior: smooth; scroll-padding-top: 24px; }
 .ask-bar button:focus-visible { outline: 2px solid #b892ff; outline-offset: 2px; }
 .ask-answer { margin-top: 12px; padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: rgba(14, 12, 36, 0.6); }
 .ask-answer .agent-turns { margin-bottom: 12px; }
+
+.backup-amount { margin-top: 14px; }

@@ -156,7 +156,7 @@ async function configureContract(contractId, pool) {
       a.soroban_allocation_id, p.max_single_payment_amount::text
     FROM allocations a
     JOIN LATERAL (
-      SELECT max_single_payment_amount
+      SELECT LEAST(max_single_payment_amount, a.limit_amount - a.protected_reserve_floor) AS max_single_payment_amount
       FROM policy_configs
       WHERE allocation_id = a.id
       ORDER BY effective_from DESC, version DESC

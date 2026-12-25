@@ -439,6 +439,53 @@ test("the agent asks, holds money and waits, but never pays without a signed lim
 
   const grant = { type: "grant_mandate", allocationId: ids.beta, scope: "members", maxPayment: amount(1), totalLimit: amount(1), expiresAt: new Date(Date.now() + 3_600_000).toISOString() };
   failure(await api("/api/v1/wallet-actions", { ...actor, method: "POST", body: grant }), 403, "FORBIDDEN");
+  const unlock = { type: "set_backup_amount", allocationId: ids.beta, amount: "0", reason: "Not mine to unlock" };
+  failure(await api("/api/v1/wallet-actions", { ...actor, method: "POST", body: unlock }), 403, "FORBIDDEN");
+});
+
+test("a backup amount changes only when the contract accepted the manager's signature", { skip: !enabled }, async () => {
+  assert.ok(pool);
+  const db = pool;
+  const floor = async () => (await db.query<{ floor: string }>("SELECT protected_reserve_floor::text AS floor FROM allocations WHERE id = $1", [ids.beta])).rows[0]?.floor;
+  const user = (await db.query<{ id: string; wallet_address: string | null }>("SELECT id, wallet_address FROM users WHERE role = 'admin' LIMIT 1")).rows[0];
+  assert.ok(user);
+  const wallet = Keypair.random().publicKey();
+  const original = await floor();
+  let onChain = 0n;
+  let send: () => Promise<{ transactionHash: string }> = async () => ({ transactionHash: "b".repeat(64) });
+  const fake = {
+    manager: async () => wallet,
+    prepareForWallet: async () => ({ transactionXdr: "", transactionHash: "b".repeat(64), networkPassphrase: "" }),
+    submitSigned: () => send(),
+    backupAmount: async () => onChain,
+  } as unknown as SorobanSettlementAdapter;
+  const service = new ManagerActionService(db, fake, null as never, null as never);
+  const change = async (value: number) => service.submit(user.id,
+    (await service.prepare(user.id, { type: "set_backup_amount", allocationId: ids.beta, amount: BigInt(amount(value)), reason: "Late invoice" })).actionId, "signed");
+  await db.query("UPDATE users SET wallet_address = $2 WHERE id = $1", [user.id, wallet]);
+  try {
+    await change(500);
+    assert.equal(await floor(), amount(500));
+    const event = await db.query<{ payload: { reason: string } }>("SELECT payload FROM audit_events WHERE event_type = 'backup_amount_changed' ORDER BY occurred_at DESC LIMIT 1");
+    assert.equal(event.rows[0]?.payload.reason, "Late invoice");
+
+    await assert.rejects(change(15_001), /cannot be more than what is left/);
+    send = async () => { throw new StellarExecutionError("refused", "SOROBAN_TRANSACTION_FAILED", false); };
+    await assert.rejects(change(0), /refused/);
+    assert.equal(await floor(), amount(500), "a refused change must leave the money locked");
+
+    // The reply was lost, so the contract is asked what really happened.
+    send = async () => { throw new StellarExecutionError("timeout", "SOROBAN_NETWORK_ERROR", true); };
+    onChain = BigInt(amount(500));
+    await assert.rejects(change(100), /timeout/);
+    assert.equal(await floor(), amount(500));
+    onChain = BigInt(amount(100));
+    await change(100);
+    assert.equal(await floor(), amount(100));
+  } finally {
+    await db.query("UPDATE allocations SET protected_reserve_floor = $2 WHERE id = $1", [ids.beta, original]);
+    await db.query("UPDATE users SET wallet_address = $2 WHERE id = $1", [user.id, user.wallet_address]);
+  }
 });
 
 test("an agent payment with an unknown outcome is not offered for approval again", { skip: !enabled }, async () => {
@@ -516,6 +563,13 @@ test("live Stellar flow: only the manager's wallet approves, and the agent pays 
   assert.match((await outcome({ actor: ids.requester }, "Pay Dev Freelance 1 USDC for Alpha hosting"))?.explanation ?? "", /own instructions/);
   success(await sign({ type: "revoke_mandate", allocationId: ids.alpha }));
   assert.equal((await outcome(manager, "Pay Dev Freelance 1 USDC for Alpha hosting"))?.outcome, "needs_approval");
+
+  // 3. Only the manager's signature unlocks the backup amount, on the contract and in the app.
+  const before = (await pool.query<{ floor: string }>("SELECT protected_reserve_floor::text AS floor FROM allocations WHERE id = $1", [ids.alpha])).rows[0]?.floor ?? "0";
+  const lowered = (BigInt(before) - BigInt(amount(1))).toString();
+  const unlocked = success(await sign({ type: "set_backup_amount", allocationId: ids.alpha, amount: lowered, reason: "Live test" }));
+  context.diagnostic(`Backup amount unlocked ${unlocked.transactionHash}`);
+  success(await sign({ type: "set_backup_amount", allocationId: ids.alpha, amount: before, reason: "Live test, put back" }));
 
   const result = await createReconciliationWorker(pool, config.sorobanRpcUrl, config.sorobanContractId).runOnce();
   assert.ok(result.scannedTo >= result.scannedFrom);

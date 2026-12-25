@@ -122,7 +122,12 @@ function parseManagerAction(body: Record<string, unknown>): ManagerAction {
       maxPayment: parseAmount(body, "maxPayment"), totalLimit: parseAmount(body, "totalLimit"),
     };
   }
-  throw new ApiError(400, "INVALID_INPUT", "type must be approve_payment, grant_mandate or revoke_mandate");
+  if (body.type === "set_backup_amount") {
+    const reason = requiredString(body, "reason");
+    if (reason.length > 300) throw new ApiError(400, "INVALID_INPUT", "Keep the reason under 300 characters");
+    return { type: body.type, allocationId: requiredUuid(body, "allocationId"), amount: parseAmount(body), reason };
+  }
+  throw new ApiError(400, "INVALID_INPUT", "type must be approve_payment, grant_mandate, revoke_mandate or set_backup_amount");
 }
 
 function verifyWalletSignature(walletAddress: string, message: string, signature: string): boolean {

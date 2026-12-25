@@ -235,6 +235,14 @@ pub struct MandateGranted {
 }
 
 #[contractevent]
+pub struct BackupAmountSet {
+    #[topic]
+    pub allocation_id: u32,
+    pub previous: i128,
+    pub amount: i128,
+}
+
+#[contractevent]
 pub struct MandateRevoked {
     #[topic]
     pub allocation_id: u32,
@@ -452,6 +460,38 @@ impl TreasuryContract {
         Ok(id)
     }
 
+    /// Changes the part of a budget that no payment can touch. Only the financial manager can
+    /// do this, so lowering it is how locked money becomes spendable.
+    pub fn set_backup_amount(
+        env: Env,
+        manager: Address,
+        allocation_id: u32,
+        amount: i128,
+    ) -> Result<(), Error> {
+        Self::require_manager(&env, &manager)?;
+        let mut allocation = Self::read_allocation(&env, allocation_id)?;
+        if amount < 0 || amount > allocation.limit {
+            return Err(Error::InvalidReserveFloor);
+        }
+        if amount > allocation.limit - allocation.reserved - allocation.spent {
+            return Err(Error::InsufficientAvailableFunds);
+        }
+        let previous = allocation.protected_reserve_floor;
+        allocation.protected_reserve_floor = amount;
+        env.storage()
+            .persistent()
+            .set(&DataKey::Allocation(allocation_id), &allocation);
+        BackupAmountSet {
+            allocation_id,
+            previous,
+            amount,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Once there is a financial manager, the admin can no longer change a budget's limit or
+    /// backup amount here. Either one could free money the manager has locked.
     pub fn configure_allocation(
         env: Env,
         caller: Address,
@@ -465,6 +505,12 @@ impl TreasuryContract {
         let mut allocation = Self::read_allocation(&env, allocation_id)?;
         if limit < 0 || protected_reserve_floor < 0 {
             return Err(Error::InvalidAmount);
+        }
+        if Self::read_manager(&env).is_some()
+            && (limit != allocation.limit
+                || protected_reserve_floor != allocation.protected_reserve_floor)
+        {
+            return Err(Error::Unauthorized);
         }
         if protected_reserve_floor > limit {
             return Err(Error::InvalidReserveFloor);
@@ -1168,6 +1214,56 @@ mod test {
             )
             .unwrap_err();
         assert_eq!(error, Ok(Error::InsufficientAvailableFunds));
+    }
+
+    #[test]
+    fn only_the_manager_can_change_a_backup_amount() {
+        let (env, client, admin, requester, _approver, recipient) = setup();
+        client.configure_allocation(&admin, &1, &symbol_short!("alpha"), &1_000, &200, &true);
+        let manager = Address::generate(&env);
+        client.set_manager(&admin, &manager);
+
+        let by_admin = client.try_set_backup_amount(&admin, &1, &0).unwrap_err();
+        assert_eq!(by_admin, Ok(Error::Unauthorized));
+        for (limit, floor) in [(1_000, 0), (1_200, 200)] {
+            let around = client
+                .try_configure_allocation(
+                    &admin,
+                    &1,
+                    &symbol_short!("alpha"),
+                    &limit,
+                    &floor,
+                    &true,
+                )
+                .unwrap_err();
+            assert_eq!(around, Ok(Error::Unauthorized));
+        }
+        assert_eq!(client.available_amount(&1), 800);
+
+        let reserve = |byte: u8, amount: i128| {
+            client.try_reserve(
+                &requester,
+                &request_id(&env, byte),
+                &1,
+                &recipient,
+                &amount,
+                &symbol_short!("dev"),
+                &100,
+            )
+        };
+        assert!(reserve(1, 900).is_err());
+        client.set_backup_amount(&manager, &1, &50);
+        assert!(reserve(2, 900).is_ok());
+
+        // Money already promised cannot be locked again.
+        let promised = client
+            .try_set_backup_amount(&manager, &1, &101)
+            .unwrap_err();
+        assert_eq!(promised, Ok(Error::InsufficientAvailableFunds));
+        let negative = client.try_set_backup_amount(&manager, &1, &-1).unwrap_err();
+        assert_eq!(negative, Ok(Error::InvalidReserveFloor));
+        client.set_backup_amount(&manager, &1, &100);
+        assert_eq!(client.available_amount(&1), 0);
     }
 
     #[test]

@@ -12,7 +12,8 @@ export type MandateScope = "manager" | "members";
 export type ManagerAction =
   | { type: "approve_payment"; paymentRequestId: string }
   | { type: "grant_mandate"; allocationId: string; maxPayment: bigint; totalLimit: bigint; expiresAt: Date; scope: MandateScope }
-  | { type: "revoke_mandate"; allocationId: string };
+  | { type: "revoke_mandate"; allocationId: string }
+  | { type: "set_backup_amount"; allocationId: string; amount: bigint; reason: string };
 
 export interface PreparedAction {
   actionId: string;
@@ -28,6 +29,25 @@ interface PendingAction {
 }
 
 const SIGNING_WINDOW_MS = 5 * 60 * 1000;
+
+interface BudgetAmounts {
+  soroban_allocation_id: number | null;
+  protected_reserve_floor: string;
+  unused_amount: string;
+}
+
+const BUDGET_AMOUNTS = `
+  SELECT a.soroban_allocation_id, a.protected_reserve_floor::text, (a.limit_amount - a.reserved_amount - a.spent_amount)::text AS unused_amount
+  FROM allocations a JOIN treasury_accounts t ON t.id = a.treasury_id
+  WHERE a.id = $1 AND t.organization_id = $2 AND a.status = 'active'`;
+
+function requireRoomFor(budget: BudgetAmounts | undefined, backupAmount: bigint): number {
+  if (!budget || budget.soroban_allocation_id === null) throw new ApiError(404, "NOT_FOUND", "Budget was not found on Stellar");
+  if (backupAmount > BigInt(budget.unused_amount)) {
+    throw new ApiError(409, "NOT_ENOUGH_LEFT", "The backup amount cannot be more than what is left in this budget");
+  }
+  return budget.soroban_allocation_id;
+}
 
 /**
  * Actions only the financial manager's own wallet can authorize. The API prepares the Soroban
@@ -63,6 +83,10 @@ export class ManagerActionService {
       throw new ApiError(409, "ACTION_EXPIRED", "This request to sign has expired. Please try again.");
     }
     this.pending.delete(actionId);
+    if (pending.action.type === "set_backup_amount") {
+      const transactionHash = await this.changeBackupAmount(adapter, organizationId, actorId, pending.action, signedXdr, pending.transactionHash);
+      return { transactionHash, settlement: null };
+    }
     // Throws unless this is exactly the transaction that was prepared, now signed.
     const { action } = pending;
     const { transactionHash } = await adapter.submitSigned(signedXdr, pending.transactionHash).catch(async (error: unknown) => {
@@ -102,6 +126,39 @@ export class ManagerActionService {
     return { transactionHash, settlement: null };
   }
 
+  /** Keeps the budget locked until Stellar answers, so no payment is judged against the old amount. */
+  private async changeBackupAmount(
+    adapter: SorobanSettlementAdapter, organizationId: string, actorId: string,
+    action: Extract<ManagerAction, { type: "set_backup_amount" }>, signedXdr: string, expectedHash: string,
+  ): Promise<string> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const found = await client.query<BudgetAmounts>(`${BUDGET_AMOUNTS} FOR UPDATE OF a`, [action.allocationId, organizationId]);
+      const budget = found.rows[0];
+      const allocationId = requireRoomFor(budget, action.amount);
+      const transactionHash = await adapter.submitSigned(signedXdr, expectedHash).then((sent) => sent.transactionHash, async (error: unknown) => {
+        // The reply can be lost after the change went through. The contract knows which it was.
+        if (error instanceof StellarExecutionError && error.retryable && await adapter.backupAmount(allocationId) === action.amount) return expectedHash;
+        throw error;
+      });
+      await client.query("UPDATE allocations SET protected_reserve_floor = $2, updated_at = now() WHERE id = $1", [action.allocationId, action.amount.toString()]);
+      await client.query(`
+        INSERT INTO audit_events (organization_id, entity_type, entity_id, event_type, actor_user_id, source, payload)
+        VALUES ($1, 'allocation', $2, 'backup_amount_changed', $3, 'stellar', $4::jsonb)
+      `, [organizationId, action.allocationId, actorId, JSON.stringify({
+        transactionHash, reason: action.reason, previousAmount: budget?.protected_reserve_floor, newAmount: action.amount.toString(),
+      })]);
+      await client.query("COMMIT");
+      return transactionHash;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
   private async buildCall(adapter: SorobanSettlementAdapter, organizationId: string, action: ManagerAction): Promise<ManagerCall> {
     if (action.type === "approve_payment") {
       const found = await this.pool.query<{ status: string }>(`
@@ -113,6 +170,13 @@ export class ManagerActionService {
       if (status !== "pending_approval") throw new ApiError(409, "INVALID_STATE", `Payment request is ${status}, not pending_approval`);
       await this.payments.ensureHeldOnChain(action.paymentRequestId);
       return { method: "approve", requestId: requestIdBytes(action.paymentRequestId) };
+    }
+
+    if (action.type === "set_backup_amount") {
+      const budget = (await this.pool.query<BudgetAmounts>(BUDGET_AMOUNTS, [action.allocationId, organizationId])).rows[0];
+      const allocationId = requireRoomFor(budget, action.amount);
+      if (budget?.protected_reserve_floor === action.amount.toString()) throw new ApiError(400, "INVALID_INPUT", "That is already the backup amount");
+      return { method: action.type, allocationId, amount: action.amount };
     }
 
     const found = await this.pool.query<{ soroban_allocation_id: number | null }>(`

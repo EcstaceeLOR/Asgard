@@ -27,7 +27,8 @@ export interface OnChainMandate {
 export type ManagerCall =
   | { method: "approve"; requestId: Uint8Array }
   | { method: "grant_mandate"; allocationId: number; agent: string; maxPayment: bigint; totalLimit: bigint; expiresAt: bigint }
-  | { method: "revoke_mandate"; allocationId: number };
+  | { method: "revoke_mandate"; allocationId: number }
+  | { method: "set_backup_amount"; allocationId: number; amount: bigint };
 
 export interface WalletTransaction {
   transactionXdr: string;
@@ -41,6 +42,7 @@ export interface SorobanSettlementAdapter {
   manager(): Promise<string | null>;
   reservationStatus(requestId: Uint8Array): Promise<string | null>;
   mandate(allocationId: number): Promise<OnChainMandate | null>;
+  backupAmount(allocationId: number): Promise<bigint | null>;
   agentPay(requestId: Uint8Array, settlementRef: Uint8Array): Promise<StellarTransactionEvidence>;
   prepareForWallet(wallet: string, call: ManagerCall): Promise<WalletTransaction>;
   submitSigned(signedXdr: string, expectedHash: string): Promise<StellarTransactionEvidence>;
