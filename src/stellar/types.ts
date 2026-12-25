@@ -29,12 +29,12 @@ export type ManagerCall =
   | { method: "grant_mandate"; allocationId: number; agent: string; maxPayment: bigint; totalLimit: bigint; expiresAt: bigint }
   | { method: "revoke_mandate"; allocationId: number }
   | { method: "set_backup_amount"; allocationId: number; amount: bigint }
-  | { method: "remove_budget"; allocationId: number; to: number | null }
+  | { method: "remove_budget"; allocationId: number }
   | {
     method: "create_budget"; allocationId: number; name: string; limit: bigint; backupAmount: bigint; maxPayment: bigint;
-    categories: string[]; recipients: string[]; from: number | null;
+    categories: string[]; recipients: string[];
   }
-  | { method: "move_budget_money"; from: number; to: number; amount: bigint }
+  | { method: "add_budget_money"; allocationId: number; amount: bigint }
   | { method: "set_payee"; recipient: string; allocationIds: number[] }
   | { method: "upgrade"; wasmHash: string };
 
@@ -55,6 +55,9 @@ export interface SorobanSettlementAdapter {
   /** The number the contract will give the next budget. */
   nextBudgetNumber(): Promise<number>;
   /** Money in the contract that no budget has claimed. */
+  /** Everything the contract holds. */
+  balance(): Promise<bigint>;
+  /** What no budget has claimed. Below zero when budgets were promised more than there is. */
   unassignedAmount(): Promise<bigint>;
   /** Whether a wallet can hold the treasury asset. */
   canReceive(address: string): Promise<boolean>;

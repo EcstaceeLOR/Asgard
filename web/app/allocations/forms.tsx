@@ -1,5 +1,6 @@
 "use client";
 
+import { Hourglass } from "lucide-react";
 import { useState } from "react";
 import { Allocation, Directory, TreasuryOverview, allocationAvailable, asBigInt, formatMoney, parseMoneyInput, parseMoneyOrZero } from "../../lib/api";
 import { Choices, Done, SignedForm } from "./dialog";
@@ -9,6 +10,12 @@ interface FormProps {
   directory: Directory;
   onClose: () => void;
   onDone: (done: Done) => void;
+}
+
+/** Money that is in no budget yet. */
+export function unallocated(directory: Directory | null): bigint {
+  const amount = asBigInt(directory?.contract?.unassignedAmount ?? "0");
+  return amount > 0n ? amount : 0n;
 }
 
 const moneyIn = (overview: TreasuryOverview) => (value: bigint) => formatMoney(value, overview.asset.decimals, overview.asset.code);
@@ -25,33 +32,29 @@ function typed(value: string, decimals: number): bigint | null {
 export function NewBudgetForm({ overview, directory, onClose, onDone }: FormProps) {
   const { code, decimals } = overview.asset;
   const money = moneyIn(overview);
-  const unassigned = asBigInt(directory.contract?.unassignedAmount ?? "0");
-  const richest = [...overview.allocations].sort((a, b) => (allocationAvailable(b) > allocationAvailable(a) ? 1 : -1))[0];
+  const spare = unallocated(directory);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
-  const [source, setSource] = useState(unassigned > 0n ? "" : richest?.id ?? "");
   const [amount, setAmount] = useState("");
   const [most, setMost] = useState("");
   const [backup, setBackup] = useState("");
   const [categories, setCategories] = useState<string[]>([]);
   const [payees, setPayees] = useState<string[]>([]);
-  const from = overview.allocations.find((item) => item.id === source);
-  const spare = from ? allocationAvailable(from) : unassigned;
-  const total = typed(amount, decimals);
+  const total = spare > 0n && amount.trim() ? typed(amount, decimals) : 0n;
 
   return (
     <SignedForm
       title="New budget"
-      intro="The money is set aside on Stellar the moment you sign."
+      intro="A budget is funded only from unallocated money. It never takes money from your other budgets."
       submitLabel="Create and sign"
       ready={categories.length > 0 && (total === null || total <= spare)}
-      done={`${name.trim()} is ready to use.`}
+      done={total ? `${name.trim()} is ready to use.` : `${name.trim()} is created and waiting for money.`}
       onClose={onClose}
       onDone={onDone}
       build={() => ({
-        type: "create_budget", name: name.trim(), description: description.trim() || null, fromAllocationId: source || null,
-        amount: parseMoneyInput(amount, decimals), maxPayment: parseMoneyInput(most, decimals),
-        backupAmount: parseMoneyOrZero(backup || "0", decimals).toString(), categoryKeys: categories, recipientIds: payees,
+        type: "create_budget", name: name.trim(), description: description.trim() || null,
+        amount: parseMoneyOrZero(spare > 0n ? amount || "0" : "0", decimals).toString(), maxPayment: parseMoneyInput(most, decimals),
+        backupAmount: parseMoneyOrZero(spare > 0n ? backup || "0" : "0", decimals).toString(), categoryKeys: categories, recipientIds: payees,
       })}
     >
       <div className="form-grid">
@@ -61,25 +64,29 @@ export function NewBudgetForm({ overview, directory, onClose, onDone }: FormProp
         <label className="field"><span>What it is for <em>optional</em></span>
           <input className="input" value={description} maxLength={160} onChange={(event) => setDescription(event.target.value)} />
         </label>
-        <label className="field full"><span>Take the money from</span>
-          <select className="input" value={source} onChange={(event) => setSource(event.target.value)}>
-            {unassigned > 0n && <option value="">Money not in any budget ({money(unassigned)})</option>}
-            {overview.allocations.map((item) => <option key={item.id} value={item.id}>{item.name} ({money(allocationAvailable(item))} left)</option>)}
-          </select>
-        </label>
-        <label className="field"><span>Budget amount ({code})</span>
-          <input className="input" inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} required />
-        </label>
-        <label className="field"><span>Largest single payment ({code})</span>
+        {spare > 0n ? (
+          <label className="field"><span>Budget amount ({code}) <em>optional</em></span>
+            <input className="input" inputMode="decimal" value={amount} placeholder="0" onChange={(event) => setAmount(event.target.value)} />
+          </label>
+        ) : (
+          <p className="waiting-note full" role="status">
+            <Hourglass size={17} aria-hidden="true" />
+            <span>All your money is already in budgets. You can still create this one. It will wait until money arrives and you add some to it.</span>
+          </p>
+        )}
+        <label className={spare > 0n ? "field" : "field full"}><span>Largest single payment ({code})</span>
           <input className="input" inputMode="decimal" value={most} onChange={(event) => setMost(event.target.value)} required />
         </label>
-        <label className="field full"><span>Backup amount to lock ({code}) <em>optional</em></span>
-          <input className="input" inputMode="decimal" value={backup} placeholder="0" onChange={(event) => setBackup(event.target.value)} />
-        </label>
+        {spare > 0n && (
+          <label className="field full"><span>Backup amount to lock ({code}) <em>optional</em></span>
+            <input className="input" inputMode="decimal" value={backup} placeholder="0" onChange={(event) => setBackup(event.target.value)} />
+          </label>
+        )}
       </div>
-      {from && total !== null && total > 0n && (
+      {spare > 0n && (
         <p className="responsive-note" role="status">
-          {total > spare ? `${from.name} only has ${money(spare)} left to spend.` : `${from.name} will have ${money(spare - total)} left.`}
+          {total !== null && total > spare ? `You only have ${money(spare)} unallocated.`
+            : `${money(spare - (total ?? 0n))} will stay unallocated.${total ? "" : " Leave the amount empty to add money later."}`}
         </p>
       )}
       <Choices label="Types of spending it covers" hint="Choose at least one." chosen={categories} onChange={setCategories}
@@ -90,53 +97,41 @@ export function NewBudgetForm({ overview, directory, onClose, onDone }: FormProp
   );
 }
 
-export function MoveMoneyForm({ overview, from: initial, onClose, onDone }: Omit<FormProps, "directory"> & { from: Allocation }) {
+export function AddMoneyForm({ overview, directory, budget, onClose, onDone }: FormProps & { budget: Allocation }) {
   const { code, decimals } = overview.asset;
   const money = moneyIn(overview);
-  const [fromId, setFromId] = useState(initial.id);
-  const [toId, setToId] = useState(overview.allocations.find((item) => item.id !== initial.id)?.id ?? "");
+  const spare = unallocated(directory);
+  const [budgetId, setBudgetId] = useState(budget.id);
   const [amount, setAmount] = useState("");
-  const [reason, setReason] = useState("");
-  const find = (id: string) => overview.allocations.find((item) => item.id === id);
-  const from = find(fromId);
-  const to = find(toId);
-  const spare = from ? allocationAvailable(from) : 0n;
+  const chosen = overview.allocations.find((item) => item.id === budgetId) ?? budget;
   const total = typed(amount, decimals);
 
   return (
     <SignedForm
-      title="Move money"
-      intro="Only money that is not held, spent or locked as a backup amount can move."
-      submitLabel="Move and sign"
-      ready={fromId !== toId && (total === null || total <= spare)}
-      done={`Moved ${total === null ? "the money" : money(total)} from ${from?.name} to ${to?.name}.`}
+      title="Add money to a budget"
+      intro={`You have ${money(spare)} that is not in any budget.`}
+      submitLabel="Add and sign"
+      ready={total === null || total <= spare}
+      done={`Added ${total === null ? "the money" : money(total)} to ${chosen.name}.`}
       onClose={onClose}
       onDone={onDone}
-      build={() => ({ type: "move_money", fromAllocationId: fromId, toAllocationId: toId, amount: parseMoneyInput(amount, decimals), reason: reason.trim() })}
+      build={() => ({ type: "add_money", allocationId: budgetId, amount: parseMoneyInput(amount, decimals) })}
     >
       <div className="form-grid">
-        <label className="field"><span>From</span>
-          <select className="input" value={fromId} onChange={(event) => setFromId(event.target.value)}>
-            {overview.allocations.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-          </select>
-        </label>
-        <label className="field"><span>To</span>
-          <select className="input" value={toId} onChange={(event) => setToId(event.target.value)}>
+        <label className="field"><span>Budget</span>
+          <select className="input" value={budgetId} onChange={(event) => setBudgetId(event.target.value)}>
             {overview.allocations.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
           </select>
         </label>
         <label className="field"><span>Amount ({code})</span>
           <input className="input" inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} required />
         </label>
-        <label className="field"><span>Reason</span>
-          <input className="input" value={reason} maxLength={300} placeholder="For example, more design work" onChange={(event) => setReason(event.target.value)} required />
-        </label>
       </div>
-      <p className="responsive-note" role="status">
-        {fromId === toId ? "Choose two different budgets."
-          : total !== null && total > 0n && total <= spare && to ? `${from?.name} will have ${money(spare - total)} left, and ${to.name} ${money(allocationAvailable(to) + total)}.`
-            : `${from?.name} has ${money(spare)} left to spend.`}
-      </p>
+      {total !== null && total > 0n && (
+        <p className="responsive-note" role="status">
+          {total > spare ? `You only have ${money(spare)} unallocated.` : `${chosen.name} will have ${money(allocationAvailable(chosen) + total)} left to spend.`}
+        </p>
+      )}
     </SignedForm>
   );
 }
@@ -191,11 +186,8 @@ export function RemovePayeeForm({ payee, onClose, onDone }: Pick<FormProps, "onC
 
 export function RemoveBudgetForm({ overview, budget, onClose, onDone }: Omit<FormProps, "directory"> & { budget: Allocation }) {
   const money = moneyIn(overview);
-  const others = overview.allocations.filter((item) => item.id !== budget.id);
-  const [toId, setToId] = useState(others[0]?.id ?? "");
   const held = asBigInt(budget.reservedAmount);
   const left = asBigInt(budget.limitAmount) - asBigInt(budget.spentAmount) - held;
-  const to = others.find((item) => item.id === toId);
 
   return (
     <SignedForm
@@ -204,20 +196,15 @@ export function RemoveBudgetForm({ overview, budget, onClose, onDone }: Omit<For
       submitLabel="Remove and sign"
       danger
       ready={held === 0n}
-      done={`${budget.name} was removed.${left > 0n ? ` ${money(left)} ${to ? `moved to ${to.name}` : "is now outside your budgets"}.` : ""}`}
+      done={`${budget.name} was removed.${left > 0n ? ` ${money(left)} is unallocated again.` : ""}`}
       onClose={onClose}
       onDone={onDone}
-      build={() => ({ type: "remove_budget", allocationId: budget.id, toAllocationId: toId || null })}
+      build={() => ({ type: "remove_budget", allocationId: budget.id })}
     >
       {held > 0n ? (
         <p className="responsive-note" role="status">This budget is holding {money(held)} for a payment. Finish or refuse that payment first.</p>
       ) : left > 0n && (
-        <label className="field"><span>Move the {money(left)} that is left to</span>
-          <select className="input" value={toId} onChange={(event) => setToId(event.target.value)}>
-            {others.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-            <option value="">No budget yet, keep it aside</option>
-          </select>
-        </label>
+        <p className="responsive-note" role="status">The {money(left)} it still has becomes unallocated. Your other budgets do not change.</p>
       )}
     </SignedForm>
   );

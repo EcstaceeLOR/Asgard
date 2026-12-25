@@ -9,10 +9,10 @@ export type BudgetChange =
   | { type: "set_backup_amount"; allocationId: string; amount: bigint; reason: string }
   | {
     type: "create_budget"; name: string; description: string | null; amount: bigint; backupAmount: bigint; maxPayment: bigint;
-    categoryKeys: string[]; recipientIds: string[]; fromAllocationId: string | null;
+    categoryKeys: string[]; recipientIds: string[];
   }
-  | { type: "move_money"; fromAllocationId: string; toAllocationId: string; amount: bigint; reason: string }
-  | { type: "remove_budget"; allocationId: string; toAllocationId: string | null }
+  | { type: "add_money"; allocationId: string; amount: bigint }
+  | { type: "remove_budget"; allocationId: string }
   | { type: "set_payee"; name: string; address: string; allocationIds: string[] };
 
 interface Budget {
@@ -41,20 +41,17 @@ export class BudgetChangeService {
       return { method: "set_backup_amount", allocationId: budget.chainId, amount: change.amount };
     }
 
-    if (change.type === "move_money") {
-      const from = await this.budget(this.pool, organizationId, change.fromAllocationId);
-      const to = await this.budget(this.pool, organizationId, change.toAllocationId);
-      if (from.id === to.id) throw invalid("Choose two different budgets");
-      this.requireSpare(from, change.amount);
-      return { method: "move_budget_money", from: from.chainId, to: to.chainId, amount: change.amount };
+    if (change.type === "add_money") {
+      const budget = await this.budget(this.pool, organizationId, change.allocationId);
+      if (change.amount <= 0n) throw invalid("Enter an amount more than zero");
+      await this.requireUnallocated(adapter, change.amount);
+      return { method: "add_budget_money", allocationId: budget.chainId, amount: change.amount };
     }
 
     if (change.type === "remove_budget") {
       const budget = await this.budget(this.pool, organizationId, change.allocationId);
       this.requireNothingHeld(budget);
-      const to = change.toAllocationId ? await this.budget(this.pool, organizationId, change.toAllocationId) : null;
-      if (to?.id === budget.id) throw invalid("Choose a different budget for the money");
-      return { method: "remove_budget", allocationId: budget.chainId, to: to?.chainId ?? null };
+      return { method: "remove_budget", allocationId: budget.chainId };
     }
 
     if (change.type === "set_payee") {
@@ -71,11 +68,8 @@ export class BudgetChangeService {
       return { method: "set_payee", recipient: change.address, allocationIds: budgets.map((item) => item.chainId) };
     }
 
-    if (change.amount <= 0n) throw invalid("Enter how much money goes into this budget");
     if (change.backupAmount > change.amount) throw invalid("The backup amount cannot be more than the budget");
-    if (change.maxPayment <= 0n || change.maxPayment > change.amount - change.backupAmount) {
-      throw invalid("The largest payment cannot be more than the budget minus its backup amount");
-    }
+    if (change.maxPayment <= 0n) throw invalid("Enter the largest single payment this budget may make");
     if (!change.categoryKeys.length) throw invalid("Choose at least one type of spending");
     const taken = await this.pool.query(`
       SELECT 1 FROM allocations a JOIN treasury_accounts t ON t.id = a.treasury_id
@@ -93,18 +87,12 @@ export class BudgetChangeService {
     `, [organizationId, change.recipientIds]);
     if (payees.rowCount !== change.recipientIds.length) throw invalid("Choose payees from the list");
 
-    let from: number | null = null;
-    if (change.fromAllocationId) {
-      const source = await this.budget(this.pool, organizationId, change.fromAllocationId);
-      this.requireSpare(source, change.amount);
-      from = source.chainId;
-    } else if (change.amount > await adapter.unassignedAmount()) {
-      throw new ApiError(409, "NOT_ENOUGH_LEFT", "There is not that much money outside your budgets. Take it from another budget, or add money first.");
-    }
+    // A budget with no money yet is fine. It waits until some is added.
+    if (change.amount > 0n) await this.requireUnallocated(adapter, change.amount);
     return {
       method: "create_budget", allocationId: await adapter.nextBudgetNumber(), name: contractName(change.name),
       limit: change.amount, backupAmount: change.backupAmount, maxPayment: change.maxPayment,
-      categories: change.categoryKeys, recipients: payees.rows.map((row) => row.stellar_address), from,
+      categories: change.categoryKeys, recipients: payees.rows.map((row) => row.stellar_address),
     };
   }
 
@@ -140,16 +128,11 @@ export class BudgetChangeService {
 
   /** Locks the budgets whose money changes and checks them again, now that nothing else can. */
   private async lock(client: PoolClient, organizationId: string, change: BudgetChange): Promise<Map<string, Budget>> {
-    const ids = change.type === "set_backup_amount" ? [change.allocationId]
-      : change.type === "move_money" ? [change.fromAllocationId, change.toAllocationId]
-        : change.type === "remove_budget" ? [change.allocationId, ...(change.toAllocationId ? [change.toAllocationId] : [])]
-        : change.type === "create_budget" && change.fromAllocationId ? [change.fromAllocationId] : [];
+    const ids = "allocationId" in change ? [change.allocationId] : [];
     const budgets = new Map<string, Budget>();
-    // Always in the same order, so two changes cannot wait for each other.
-    for (const id of [...ids].sort()) budgets.set(id, await this.budget(client, organizationId, id, true));
+    for (const id of ids) budgets.set(id, await this.budget(client, organizationId, id, true));
     if (change.type === "set_backup_amount") this.requireRoomForBackup(budgets.get(change.allocationId), change.amount);
     else if (change.type === "remove_budget") this.requireNothingHeld(budgets.get(change.allocationId));
-    else if (change.type !== "set_payee" && change.fromAllocationId) this.requireSpare(budgets.get(change.fromAllocationId), change.amount);
     return budgets;
   }
 
@@ -164,18 +147,11 @@ export class BudgetChangeService {
       };
     }
 
-    const addMoney = (id: string, amount: bigint) =>
-      client.query("UPDATE allocations SET limit_amount = limit_amount + $2::numeric, updated_at = now() WHERE id = $1", [id, amount.toString()]);
-
-    if (change.type === "move_money") {
-      await addMoney(change.fromAllocationId, -change.amount);
-      await addMoney(change.toAllocationId, change.amount);
+    if (change.type === "add_money") {
+      await client.query("UPDATE allocations SET limit_amount = limit_amount + $2::numeric, updated_at = now() WHERE id = $1", [change.allocationId, change.amount.toString()]);
       return {
-        type: "budget_money_moved", entityId: change.toAllocationId,
-        details: {
-          amount: change.amount.toString(), reason: change.reason,
-          from: budgets.get(change.fromAllocationId)?.name, to: budgets.get(change.toAllocationId)?.name,
-        },
+        type: "budget_money_added", entityId: change.allocationId,
+        details: { name: budgets.get(change.allocationId)?.name, amount: change.amount.toString() },
       };
     }
 
@@ -186,11 +162,10 @@ export class BudgetChangeService {
       await client.query(`
         UPDATE allocations SET limit_amount = spent_amount, protected_reserve_floor = 0, status = 'archived', updated_at = now() WHERE id = $1
       `, [change.allocationId]);
-      if (change.toAllocationId) await addMoney(change.toAllocationId, left);
       await client.query("DELETE FROM agent_mandates WHERE allocation_id = $1", [change.allocationId]);
       return {
         type: "budget_removed", entityId: change.allocationId,
-        details: { name: budget?.name, amount: left.toString(), to: change.toAllocationId ? budgets.get(change.toAllocationId)?.name : null },
+        details: { name: budget?.name, returned: left.toString() },
       };
     }
 
@@ -217,7 +192,6 @@ export class BudgetChangeService {
     }
 
     if (call.method !== "create_budget") throw new Error("The signed call does not match the change");
-    if (change.fromAllocationId) await addMoney(change.fromAllocationId, -change.amount);
     const created = (await client.query<{ id: string }>(`
       INSERT INTO allocations (treasury_id, allocation_key, name, description, soroban_allocation_id, limit_amount, protected_reserve_floor)
       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id
@@ -231,7 +205,7 @@ export class BudgetChangeService {
     await client.query("INSERT INTO allocation_recipients (allocation_id, recipient_id) SELECT $1, unnest($2::uuid[])", [created.id, change.recipientIds]);
     return {
       type: "budget_created", entityId: created.id,
-      details: { name: change.name, amount: change.amount.toString(), from: change.fromAllocationId ? budgets.get(change.fromAllocationId)?.name : null },
+      details: { name: change.name, amount: change.amount.toString() },
     };
   }
 
@@ -258,10 +232,10 @@ export class BudgetChangeService {
     }
   }
 
-  private requireSpare(budget: Budget | undefined, amount: bigint): void {
-    if (amount <= 0n) throw invalid("Enter an amount more than zero");
-    if (!budget || amount > budget.unused - budget.backupAmount) {
-      throw new ApiError(409, "NOT_ENOUGH_LEFT", `${budget?.name ?? "That budget"} does not have that much left to spend`);
+  /** Budgets never pay for each other, so new money must be money no budget has claimed. */
+  private async requireUnallocated(adapter: SorobanSettlementAdapter, amount: bigint): Promise<void> {
+    if (amount > await adapter.unassignedAmount()) {
+      throw new ApiError(409, "NOT_ENOUGH_LEFT", "You do not have that much unallocated money. Send money to your Stellar address first, then add it to a budget.");
     }
   }
 }

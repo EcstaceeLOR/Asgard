@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRightLeft, Check, ExternalLink, FolderKanban, LockKeyhole, Pencil, Plus, Trash2, UserPlus, Users } from "lucide-react";
+import { Check, ExternalLink, FolderKanban, Hourglass, LockKeyhole, Pencil, Plus, Trash2, UserPlus, Users } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import {
@@ -11,12 +11,13 @@ import { useWorkspace } from "../../lib/workspace";
 import { ErrorPanel, Header, LoadingPanel, StatusPill } from "../components";
 import { AppShell } from "../navigation";
 import { BackupAmount } from "./backup";
+import { TotalBalance } from "./balance";
 import { ContractUpdate } from "./contract-update";
 import type { Done } from "./dialog";
-import { MoveMoneyForm, NewBudgetForm, PayeeForm, RemoveBudgetForm, RemovePayeeForm } from "./forms";
+import { AddMoneyForm, NewBudgetForm, PayeeForm, RemoveBudgetForm, RemovePayeeForm, unallocated } from "./forms";
 
 type Payee = Directory["payees"][number];
-type OpenForm = { kind: "budget" | "move" | "remove-budget" } | { kind: "payee"; payee: Payee | null } | { kind: "remove-payee"; payee: Payee };
+type OpenForm = { kind: "budget" | "add-money" | "remove-budget" } | { kind: "payee"; payee: Payee | null } | { kind: "remove-payee"; payee: Payee };
 
 export default function BudgetsPage() {
   const { role } = useWorkspace();
@@ -87,21 +88,20 @@ export default function BudgetsPage() {
       )}
       {isManager && directory?.contract?.updateWaiting && <ContractUpdate onDone={finish} />}
 
+      {directory && (
+        <TotalBalance overview={overview} directory={directory} onRefresh={reload} onAdd={canEdit && selected ? () => setForm({ kind: "add-money" }) : undefined} />
+      )}
+
       <div className="allocation-layout">
         <section className="panel panel-pad">
           <div className="panel-heading">
             <div>
               <h2>Your budgets ({allocations.length})</h2>
-              <p>{money(total)} in total</p>
+              <p>{money(total)} given to them so far</p>
             </div>
             {!canEdit && <Link href="/payments" className="btn btn-secondary btn-small"><Plus size={15} aria-hidden="true" />Make a payment</Link>}
             {canEdit && (
               <div className="toolbar-actions">
-                {allocations.length > 1 && (
-                  <button type="button" className="btn btn-secondary btn-small" onClick={() => setForm({ kind: "move" })}>
-                    <ArrowRightLeft size={15} aria-hidden="true" />Move money
-                  </button>
-                )}
                 <button type="button" className="btn btn-primary btn-small" onClick={() => setForm({ kind: "budget" })}>
                   <Plus size={15} aria-hidden="true" />New budget
                 </button>
@@ -116,7 +116,9 @@ export default function BudgetsPage() {
                 <button key={item.id} type="button" className="budget-card" aria-pressed={item.id === selectedId} onClick={() => setSelectedId(item.id)}>
                   <span className="allocation-icon"><FolderKanban size={19} aria-hidden="true" /></span>
                   <span className="budget-name"><strong>{item.name}</strong><small>{item.description || "No description"}</small></span>
-                  <span className="budget-left"><strong>{money(allocationAvailable(item))}</strong><small>left of {money(limit)}</small></span>
+                  {limit === 0n
+                    ? <span className="budget-left waiting"><Hourglass size={15} aria-hidden="true" />Waiting for money</span>
+                    : <span className="budget-left"><strong>{money(allocationAvailable(item))}</strong><small>left of {money(limit)}</small></span>}
                   <span className="budget-bar" aria-hidden="true">
                     <i className="spent" style={{ width: shareUsed(spent, limit).width }} />
                     <i className="held" style={{ width: shareUsed(held, limit).width }} />
@@ -167,6 +169,11 @@ export default function BudgetsPage() {
               </div>
               {canEdit && (
                 <div className="budget-remove">
+                  {unallocated(directory) > 0n && (
+                    <button type="button" className="btn btn-secondary btn-small" onClick={() => setForm({ kind: "add-money" })}>
+                      <Plus size={14} aria-hidden="true" />Add money
+                    </button>
+                  )}
                   <button type="button" className="btn btn-danger btn-small" onClick={() => setForm({ kind: "remove-budget" })}>
                     <Trash2 size={14} aria-hidden="true" />Remove budget
                   </button>
@@ -223,7 +230,7 @@ export default function BudgetsPage() {
       )}
 
       {form?.kind === "budget" && directory && <NewBudgetForm overview={overview} directory={directory} onClose={() => setForm(null)} onDone={finish} />}
-      {form?.kind === "move" && selected && <MoveMoneyForm overview={overview} from={selected} onClose={() => setForm(null)} onDone={finish} />}
+      {form?.kind === "add-money" && directory && selected && <AddMoneyForm overview={overview} directory={directory} budget={selected} onClose={() => setForm(null)} onDone={finish} />}
       {form?.kind === "remove-budget" && selected && <RemoveBudgetForm overview={overview} budget={selected} onClose={() => setForm(null)} onDone={finish} />}
       {form?.kind === "remove-payee" && <RemovePayeeForm payee={form.payee} onClose={() => setForm(null)} onDone={finish} />}
       {form?.kind === "payee" && <PayeeForm overview={overview} payee={form.payee} onClose={() => setForm(null)} onDone={finish} />}

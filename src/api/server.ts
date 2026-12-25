@@ -142,15 +142,10 @@ function parseManagerAction(body: Record<string, unknown>): ManagerAction {
     return { type: body.type, allocationId: requiredUuid(body, "allocationId"), amount: parseAmount(body), reason };
   }
   if (body.type === "upgrade_contract") return { type: body.type };
-  if (body.type === "move_money") {
-    return {
-      type: body.type, fromAllocationId: requiredUuid(body, "fromAllocationId"), toAllocationId: requiredUuid(body, "toAllocationId"),
-      amount: parseAmount(body), reason: shortText(body, "reason", 300),
-    };
+  if (body.type === "add_money") {
+    return { type: body.type, allocationId: requiredUuid(body, "allocationId"), amount: parseAmount(body) };
   }
-  if (body.type === "remove_budget") {
-    return { type: body.type, allocationId: requiredUuid(body, "allocationId"), toAllocationId: nullableUuid(body, "toAllocationId") };
-  }
+  if (body.type === "remove_budget") return { type: body.type, allocationId: requiredUuid(body, "allocationId") };
   if (body.type === "set_payee") {
     return {
       type: body.type, name: shortText(body, "name", 60), address: requiredString(body, "address").trim(),
@@ -162,7 +157,6 @@ function parseManagerAction(body: Record<string, unknown>): ManagerAction {
       type: body.type, name: shortText(body, "name", 60), description: body.description ? shortText(body, "description", 160) : null,
       amount: parseAmount(body), backupAmount: parseAmount(body, "backupAmount"), maxPayment: parseAmount(body, "maxPayment"),
       categoryKeys: stringList(body, "categoryKeys", 10), recipientIds: stringList(body, "recipientIds", 20, UUID_PATTERN),
-      fromAllocationId: nullableUuid(body, "fromAllocationId"),
     };
   }
   throw new ApiError(400, "INVALID_INPUT", "type is not an action the manager can sign");

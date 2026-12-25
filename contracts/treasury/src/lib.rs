@@ -251,11 +251,9 @@ pub struct BackupAmountSet {
 }
 
 #[contractevent]
-pub struct BudgetMoneyMoved {
+pub struct BudgetMoneyAdded {
     #[topic]
-    pub from: u32,
-    #[topic]
-    pub to: u32,
+    pub allocation_id: u32,
     pub amount: i128,
 }
 
@@ -533,21 +531,18 @@ impl TreasuryContract {
         max_single_payment: i128,
         categories: Vec<Symbol>,
         recipients: Vec<Address>,
-        from: Option<u32>,
     ) -> Result<(), Error> {
         Self::require_manager(&env, &manager)?;
-        Self::validate_limits(limit, backup_amount, max_single_payment)?;
+        if limit < 0 || max_single_payment <= 0 {
+            return Err(Error::InvalidAmount);
+        }
+        if backup_amount < 0 || backup_amount > limit {
+            return Err(Error::InvalidReserveFloor);
+        }
         if allocation_id != Self::next_allocation_id(&env) {
             return Err(Error::BudgetNumberTaken);
         }
-        match from {
-            Some(source) => Self::take_from(&env, source, limit)?,
-            None => {
-                if limit > Self::unassigned_amount(env.clone())? {
-                    return Err(Error::NotEnoughUnassigned);
-                }
-            }
-        }
+        Self::require_unassigned(&env, limit)?;
         let storage = env.storage().persistent();
         storage.set(
             &DataKey::Allocation(allocation_id),
@@ -590,39 +585,37 @@ impl TreasuryContract {
         Ok(())
     }
 
-    /// Moves unspent money between two budgets. Held money and the backup amount stay put.
-    pub fn move_budget_money(
-        env: Env,
-        manager: Address,
-        from: u32,
-        to: u32,
-        amount: i128,
-    ) -> Result<(), Error> {
-        Self::require_manager(&env, &manager)?;
-        if amount <= 0 || from == to {
-            return Err(Error::InvalidAmount);
-        }
-        Self::take_from(&env, from, amount)?;
-        let mut target = Self::read_allocation(&env, to)?;
-        if !target.active {
-            return Err(Error::AllocationInactive);
-        }
-        target.limit += amount;
-        env.storage()
-            .persistent()
-            .set(&DataKey::Allocation(to), &target);
-        BudgetMoneyMoved { from, to, amount }.publish(&env);
-        Ok(())
-    }
-
-    /// Closes a budget for good. What is left, backup amount included, moves to `to`, or stays in
-    /// the contract outside any budget. What it already spent stays on record.
-    pub fn remove_budget(
+    /// Gives a budget more money. It can only come from money no budget has claimed.
+    pub fn add_budget_money(
         env: Env,
         manager: Address,
         allocation_id: u32,
-        to: Option<u32>,
+        amount: i128,
     ) -> Result<(), Error> {
+        Self::require_manager(&env, &manager)?;
+        if amount <= 0 {
+            return Err(Error::InvalidAmount);
+        }
+        let mut allocation = Self::read_allocation(&env, allocation_id)?;
+        if !allocation.active {
+            return Err(Error::AllocationInactive);
+        }
+        Self::require_unassigned(&env, amount)?;
+        allocation.limit += amount;
+        env.storage()
+            .persistent()
+            .set(&DataKey::Allocation(allocation_id), &allocation);
+        BudgetMoneyAdded {
+            allocation_id,
+            amount,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Closes a budget for good. What is left, backup amount included, belongs to no budget again.
+    /// What it already spent stays on record.
+    pub fn remove_budget(env: Env, manager: Address, allocation_id: u32) -> Result<(), Error> {
         Self::require_manager(&env, &manager)?;
         let mut allocation = Self::read_allocation(&env, allocation_id)?;
         if !allocation.active {
@@ -632,21 +625,6 @@ impl TreasuryContract {
             return Err(Error::BudgetHasHeldMoney);
         }
         let storage = env.storage().persistent();
-        let amount = allocation.limit - allocation.spent;
-        if let Some(target_id) = to {
-            let mut target = Self::read_allocation(&env, target_id)?;
-            if target_id == allocation_id || !target.active {
-                return Err(Error::AllocationInactive);
-            }
-            target.limit += amount;
-            storage.set(&DataKey::Allocation(target_id), &target);
-            BudgetMoneyMoved {
-                from: allocation_id,
-                to: target_id,
-                amount,
-            }
-            .publish(&env);
-        }
         allocation.limit = allocation.spent;
         allocation.protected_reserve_floor = 0;
         allocation.active = false;
@@ -692,7 +670,8 @@ impl TreasuryContract {
         Ok(())
     }
 
-    /// Money in the contract that no budget has claimed.
+    /// Money in the contract that no budget has claimed. Below zero when budgets were promised more
+    /// than the contract holds.
     pub fn unassigned_amount(env: Env) -> Result<i128, Error> {
         let mut unassigned = Self::treasury_balance(env.clone())?;
         for id in 1..Self::next_allocation_id(&env) {
@@ -700,7 +679,7 @@ impl TreasuryContract {
                 unassigned -= allocation.limit - allocation.spent;
             }
         }
-        Ok(unassigned.max(0))
+        Ok(unassigned)
     }
 
     pub fn configure_allocation(
@@ -1272,22 +1251,11 @@ impl TreasuryContract {
             .unwrap_or(1)
     }
 
-    fn take_from(env: &Env, allocation_id: u32, amount: i128) -> Result<(), Error> {
-        let mut allocation = Self::read_allocation(env, allocation_id)?;
-        if !allocation.active {
-            return Err(Error::AllocationInactive);
+    /// Budgets never pay for each other, so new money must be money no budget has claimed.
+    fn require_unassigned(env: &Env, amount: i128) -> Result<(), Error> {
+        if amount > 0 && amount > Self::unassigned_amount(env.clone())? {
+            return Err(Error::NotEnoughUnassigned);
         }
-        let free = allocation.limit
-            - allocation.reserved
-            - allocation.spent
-            - allocation.protected_reserve_floor;
-        if amount > free {
-            return Err(Error::InsufficientAvailableFunds);
-        }
-        allocation.limit -= amount;
-        env.storage()
-            .persistent()
-            .set(&DataKey::Allocation(allocation_id), &allocation);
         Ok(())
     }
 
@@ -1565,24 +1533,12 @@ mod test {
         );
         assert_eq!(
             client
-                .try_create_budget(
-                    &admin,
-                    &2,
-                    &dev,
-                    &100,
-                    &0,
-                    &100,
-                    &categories,
-                    &nobody,
-                    &None
-                )
+                .try_create_budget(&admin, &2, &dev, &100, &0, &100, &categories, &nobody)
                 .unwrap_err(),
             refused
         );
         assert_eq!(
-            client
-                .try_move_budget_money(&admin, &1, &1, &1)
-                .unwrap_err(),
+            client.try_add_budget_money(&admin, &1, &1).unwrap_err(),
             refused
         );
         assert_eq!(
@@ -1603,40 +1559,37 @@ mod test {
         let payees = Vec::from_array(&env, [recipient.clone()]);
         // 100,000 was deposited and alpha claims 1,000 of it.
         assert_eq!(client.unassigned_amount(), 99_000);
-        let create = |id: u32, limit: i128, from: Option<u32>| {
+        let create = |id: u32, limit: i128, backup: i128| {
             client.try_create_budget(
                 &manager,
                 &id,
                 &design,
                 &limit,
-                &10,
+                &backup,
                 &50,
                 &categories,
                 &payees,
-                &from,
             )
         };
         assert_eq!(
-            create(2, 99_001, None).unwrap_err(),
+            create(2, 99_001, 0).unwrap_err(),
             Ok(Error::NotEnoughUnassigned)
         );
-        assert_eq!(
-            create(3, 100, None).unwrap_err(),
-            Ok(Error::BudgetNumberTaken)
-        );
-        create(2, 99_000, None).unwrap().unwrap();
+        assert_eq!(create(3, 100, 0).unwrap_err(), Ok(Error::BudgetNumberTaken));
+        create(2, 98_600, 10).unwrap().unwrap();
+        assert_eq!(client.unassigned_amount(), 400);
+        assert_eq!(create(3, 1, 2).unwrap_err(), Ok(Error::InvalidReserveFloor));
+        // A budget can be made before its money arrives. It cannot pay until then.
+        create(3, 0, 0).unwrap().unwrap();
+        assert_eq!(client.available_amount(&3), 0);
+        let add = |amount: i128| client.try_add_budget_money(&manager, &3, &amount);
+        assert_eq!(add(401).unwrap_err(), Ok(Error::NotEnoughUnassigned));
+        assert_eq!(add(0).unwrap_err(), Ok(Error::InvalidAmount));
+        add(400).unwrap().unwrap();
+        assert_eq!(client.get_allocation(&3).limit, 400);
+        assert_eq!(client.get_allocation(&1).limit, 1_000);
         assert_eq!(client.unassigned_amount(), 0);
-        assert_eq!(
-            create(3, 1, None).unwrap_err(),
-            Ok(Error::InvalidReserveFloor)
-        );
-        assert_eq!(
-            create(3, 1_001, Some(1)).unwrap_err(),
-            Ok(Error::InsufficientAvailableFunds)
-        );
-        create(3, 400, Some(1)).unwrap().unwrap();
-        assert_eq!(client.get_allocation(&1).limit, 600);
-        assert_eq!(client.unassigned_amount(), 0);
+        assert_eq!(add(1).unwrap_err(), Ok(Error::NotEnoughUnassigned));
         // The new budget can pay its payee for its own type of spending, up to its own limit.
         let reserve = |id: u8, amount: i128, category: Symbol| {
             client.try_reserve(
@@ -1677,7 +1630,6 @@ mod test {
                 &100,
                 &Vec::from_array(&env, [name.clone()]),
                 &stranger,
-                &Some(1),
             )
             .unwrap_err();
         assert_eq!(error, Ok(Error::RecipientNotApproved));
@@ -1685,60 +1637,28 @@ mod test {
     }
 
     #[test]
-    fn moving_money_leaves_holds_and_the_backup_amount_alone() {
+    fn removing_a_budget_frees_its_money_without_touching_the_others() {
         let (env, client, admin, requester, _, recipient) = setup();
         let manager = Address::generate(&env);
         client.create_allocation(&admin, &symbol_short!("beta"), &500, &0, &500);
         client.set_manager(&admin, &manager);
-        client.set_backup_amount(&manager, &1, &300);
-        hold(&env, &client, &requester, &recipient, 1, 200);
-        let too_much = client
-            .try_move_budget_money(&manager, &1, &2, &501)
-            .unwrap_err();
-        assert_eq!(too_much, Ok(Error::InsufficientAvailableFunds));
-        for (from, to, amount) in [(1, 1, 5), (1, 2, 0), (1, 2, -5)] {
-            let invalid = client
-                .try_move_budget_money(&manager, &from, &to, &amount)
-                .unwrap_err();
-            assert_eq!(invalid, Ok(Error::InvalidAmount));
-        }
-        client.move_budget_money(&manager, &1, &2, &500);
-        assert_eq!(client.available_amount(&1), 0);
-        assert_eq!(client.available_amount(&2), 1_000);
-        assert_eq!(client.get_allocation(&1).protected_reserve_floor, 300);
-    }
-
-    #[test]
-    fn removing_a_budget_returns_its_money_and_stops_payments() {
-        let (env, client, admin, requester, _, recipient) = setup();
-        let manager = Address::generate(&env);
-        client.create_allocation(&admin, &symbol_short!("beta"), &500, &0, &500);
-        client.set_manager(&admin, &manager);
-        let limit = client.get_allocation(&1).limit;
-        let refused = client.try_remove_budget(&admin, &1, &Some(2)).unwrap_err();
+        assert_eq!(client.unassigned_amount(), 98_500);
+        let refused = client.try_remove_budget(&admin, &1).unwrap_err();
         assert_eq!(refused, Ok(Error::Unauthorized));
         let id = hold(&env, &client, &requester, &recipient, 1, 200);
-        let held = client
-            .try_remove_budget(&manager, &1, &Some(2))
-            .unwrap_err();
+        let held = client.try_remove_budget(&manager, &1).unwrap_err();
         assert_eq!(held, Ok(Error::BudgetHasHeldMoney));
         client.cancel(&requester, &id);
-        let itself = client
-            .try_remove_budget(&manager, &1, &Some(1))
-            .unwrap_err();
-        assert_eq!(itself, Ok(Error::AllocationInactive));
 
-        client.remove_budget(&manager, &1, &Some(2));
+        client.remove_budget(&manager, &1);
         assert!(!client.get_allocation(&1).active);
         assert_eq!(client.get_allocation(&1).limit, 0);
-        assert_eq!(client.get_allocation(&2).limit, 500 + limit);
-        let again = client.try_remove_budget(&manager, &1, &None).unwrap_err();
+        assert_eq!(client.get_allocation(&2).limit, 500);
+        assert_eq!(client.unassigned_amount(), 99_500);
+        let again = client.try_remove_budget(&manager, &1).unwrap_err();
         assert_eq!(again, Ok(Error::AllocationInactive));
-
-        let before = client.unassigned_amount();
-        client.remove_budget(&manager, &2, &None);
-        assert!(client.unassigned_amount() >= before);
-        assert!(!client.get_allocation(&2).active);
+        let revive = client.try_add_budget_money(&manager, &1, &5).unwrap_err();
+        assert_eq!(revive, Ok(Error::AllocationInactive));
     }
 
     #[test]

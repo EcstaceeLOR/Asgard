@@ -17,7 +17,7 @@ export function ContractUpdate({ onDone }: { onDone: (done: Done) => void }) {
     setError(null);
     try {
       const { transactionHash } = await signManagerAction({ type: "upgrade_contract" });
-      onDone({ message: "Your contract is up to date. You can now add and remove budgets and payees.", transactionHash });
+      onDone({ message: "Your contract is up to date. Budgets can no longer take money from each other.", transactionHash });
     } catch (reason) {
       setError(getErrorMessage(reason, "The update was not signed"));
       setBusy(false);
@@ -28,10 +28,10 @@ export function ContractUpdate({ onDone }: { onDone: (done: Done) => void }) {
     <section className="panel panel-pad contract-update">
       <span className="panel-glyph panel-glyph-mint"><ShieldCheck size={20} aria-hidden="true" /></span>
       <div>
-        <h2>Sign once to turn on new budgets and payees</h2>
+        <h2>Sign once to keep your budgets apart</h2>
         <p>
-          This updates your Stellar contract so that only your wallet can add or remove budgets, move money between them
-          and choose who gets paid. Your money, budgets and limits stay exactly as they are.
+          This updates your Stellar contract so that no budget can ever take money from another one. New money goes to
+          your total balance first, and you choose which budget gets it. Your money and budgets stay as they are.
         </p>
         {error && <div className="inline-error" role="alert"><CircleAlert size={16} aria-hidden="true" /><span>{error}</span></div>}
       </div>

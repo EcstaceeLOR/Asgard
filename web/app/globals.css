@@ -3550,7 +3550,20 @@ dialog.signed-form::backdrop { background: rgba(5, 4, 14, 0.76); backdrop-filter
 .signed-form form { display: grid; gap: 15px; }
 .signed-form .modal-actions { margin-top: 4px; }
 .payee-actions { display: flex; gap: 8px; }
-.budget-remove { margin-top: 18px; padding-top: 16px; border-top: 1px solid rgba(168, 151, 255, 0.12); }
+.budget-left.waiting { display: inline-flex; align-items: center; gap: 7px; padding: 6px 12px; border: 1px solid rgba(255, 200, 90, 0.4); border-radius: 999px; background: rgba(255, 200, 90, 0.1); color: var(--amber); font-size: 13px; font-weight: 650; }
+.waiting-note { display: flex; gap: 11px; grid-column: 1 / -1; margin: 0; padding: 13px 15px; border: 1px solid rgba(255, 200, 90, 0.34); border-radius: 13px; background: rgba(255, 200, 90, 0.08); color: #f3dfae; font-size: 14px; line-height: 1.5; }
+.waiting-note svg { flex: none; margin-top: 2px; color: var(--amber); }
+.total-balance { display: grid; grid-template-columns: 1.3fr 1fr 1fr auto; align-items: center; gap: 14px 28px; margin-bottom: 14px; }
+.total-balance > div > span { display: block; color: var(--muted); font-size: 13px; }
+.total-balance > div > strong { display: block; margin-top: 3px; font-family: var(--font-display); font-size: 20px; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.total-balance > .balance-main > strong { font-size: 28px; }
+.total-balance > .balance-free > strong { color: var(--mint); }
+.balance-actions { display: flex; gap: 8px; }
+.balance-note { grid-column: 1 / -1; margin: 0; }
+.receive-note { margin-top: 14px; }
+.receive-note a { color: var(--violet-bright); text-decoration: underline; text-underline-offset: 3px; }
+.receive-status { margin: 14px 0 18px; font-size: 15px; font-weight: 650; }
+.budget-remove { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; padding-top: 16px; border-top: 1px solid rgba(168, 151, 255, 0.12); }
 .input-address { font-family: var(--font-mono); font-size: 13px; }
 .input[readonly] { color: var(--muted); }
 .choices { min-width: 0; margin: 0; padding: 0; border: 0; }
@@ -3617,6 +3630,9 @@ dialog.signed-form::backdrop { background: rgba(5, 4, 14, 0.76); backdrop-filter
   .audit-row > :nth-child(1) { grid-area: 3 / 1; }
   .audit-row > :nth-child(5) { grid-area: 3 / 2; justify-self: end; }
   .payee-list li { grid-template-columns: 40px minmax(0, 1fr) auto; }
+  .total-balance { grid-template-columns: 1fr 1fr; }
+  .total-balance > .balance-main, .balance-actions { grid-column: 1 / -1; }
+  .balance-actions .btn { flex: 1; }
   .payee-list .tag-list { grid-column: 2 / -1; grid-row: 2; }
   .payee-actions .btn span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .contract-update { grid-template-columns: minmax(0, 1fr); }

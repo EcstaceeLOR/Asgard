@@ -19,6 +19,7 @@ import {
   ActivityTransaction,
   Allocation,
   AllocationDetails,
+  Directory,
   TreasuryActivity,
   TreasuryOverview,
   allocationAvailable,
@@ -334,12 +335,14 @@ export function OverviewPage() {
   const { profile } = useWorkspace();
   const [overview, setOverview] = useState<TreasuryOverview | null>(null);
   const [activity, setActivity] = useState<TreasuryActivity | null>(null);
+  const [balance, setBalance] = useState<Directory["contract"]>(null);
   const [selectedDetails, setSelectedDetails] = useState<AllocationDetails | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
+    apiGet<Directory>("/api/v1/directory", controller.signal).then((data) => setBalance(data.contract)).catch(() => undefined);
     // Budgets still show when payment history cannot be loaded.
     const history = apiGet<TreasuryActivity>("/api/v1/payment-history", controller.signal)
       .catch(() => null);
@@ -397,12 +400,12 @@ export function OverviewPage() {
         <>
           <section className="kpi-grid" aria-label="Money summary">
             <Kpi
-              label="Total budget"
-              value={totals.capacity}
+              label={balance ? "Total balance" : "Total budget"}
+              value={balance ? asBigInt(balance.balance) : totals.capacity}
               code={overview.asset.code}
               decimals={overview.asset.decimals}
               tone="primary"
-              meta={`${overview.allocations.length} active budget${overview.allocations.length === 1 ? "" : "s"} · ${networkLabel(overview.treasury.network)}`}
+              meta={balance && asBigInt(balance.unassignedAmount) > 0n ? `${formatMoney(balance.unassignedAmount, overview.asset.decimals, overview.asset.code)} not in a budget yet` : `${overview.allocations.length} active budget${overview.allocations.length === 1 ? "" : "s"} · ${networkLabel(overview.treasury.network)}`}
               icon={<TrendingUp size={18} aria-hidden="true" />}
             />
             <Kpi

@@ -57,7 +57,13 @@ export interface Directory {
   payees: Array<{ id: string; displayName: string; stellarAddress: string; allocationIds: string[] }>;
   categories: Array<{ key: string; name: string; description: string | null }>;
   /** Null when Stellar could not be reached. */
-  contract: { unassignedAmount: string; updateWaiting: boolean } | null;
+  contract: {
+    /** Everything the contract holds. */
+    balance: string;
+    /** What no budget has claimed. Below zero when budgets were promised more than there is. */
+    unassignedAmount: string;
+    updateWaiting: boolean;
+  } | null;
 }
 
 export interface ActivityTransaction {
@@ -171,11 +177,11 @@ export type ManagerAction =
   | { type: "revoke_mandate"; allocationId: string }
   | { type: "set_backup_amount"; allocationId: string; amount: string; reason: string }
   | {
-    type: "create_budget"; name: string; description: string | null; fromAllocationId: string | null;
+    type: "create_budget"; name: string; description: string | null;
     amount: string; maxPayment: string; backupAmount: string; categoryKeys: string[]; recipientIds: string[];
   }
-  | { type: "move_money"; fromAllocationId: string; toAllocationId: string; amount: string; reason: string }
-  | { type: "remove_budget"; allocationId: string; toAllocationId: string | null }
+  | { type: "add_money"; allocationId: string; amount: string }
+  | { type: "remove_budget"; allocationId: string }
   | { type: "set_payee"; name: string; address: string; allocationIds: string[] }
   | { type: "upgrade_contract" };
 

@@ -511,7 +511,7 @@ test("a backup amount changes only when the contract accepted the manager's sign
   }
 });
 
-test("the manager creates a budget, adds a payee to it and moves money, all signed", { skip: !enabled }, async () => {
+test("the manager creates a budget, funds it, adds a payee and removes it, all signed", { skip: !enabled }, async () => {
   assert.ok(pool);
   const db = pool;
   const user = (await db.query<{ id: string; wallet_address: string | null }>("SELECT id, wallet_address FROM users WHERE role = 'admin' LIMIT 1")).rows[0];
@@ -521,6 +521,7 @@ test("the manager creates a budget, adds a payee to it and moves money, all sign
   const calls: ManagerCall[] = [];
   let send: () => Promise<{ transactionHash: string }> = async () => ({ transactionHash: "c".repeat(64) });
   let canReceive = false;
+  let unallocated = 0n;
   const fake = {
     manager: async () => wallet,
     prepareForWallet: async (_wallet: string, call: ManagerCall) => {
@@ -530,7 +531,7 @@ test("the manager creates a budget, adds a payee to it and moves money, all sign
     submitSigned: () => send(),
     confirmed: async () => false,
     nextBudgetNumber: async () => 90,
-    unassignedAmount: async () => 0n,
+    unassignedAmount: async () => unallocated,
     canReceive: async () => canReceive,
   } as unknown as SorobanSettlementAdapter;
   const service = new ManagerActionService(db, fake, null as never, null as never);
@@ -541,16 +542,17 @@ test("the manager creates a budget, adds a payee to it and moves money, all sign
   const directory = async () => success(await api<{ payees: Array<{ id: string; displayName: string; allocationIds: string[] }> }>("/api/v1/directory")).payees;
   const budget = {
     type: "create_budget" as const, name: "Marketing & Ads", description: null, amount: BigInt(amount(1_000)), backupAmount: BigInt(amount(100)),
-    maxPayment: BigInt(amount(300)), categoryKeys: ["development"], recipientIds: [ids.devRecipient], fromAllocationId: ids.alpha as string | null,
+    maxPayment: BigInt(amount(300)), categoryKeys: ["development"], recipientIds: [ids.devRecipient],
   };
   const before = await limits();
   let budgetId = "";
   await db.query("UPDATE users SET wallet_address = $2 WHERE id = $1", [user.id, wallet]);
   try {
     await assert.rejects(sign({ ...budget, name: "project alpha" }), /already have a budget/);
-    await assert.rejects(sign({ ...budget, maxPayment: BigInt(amount(901)) }), /largest payment/);
-    await assert.rejects(sign({ ...budget, amount: BigInt(amount(19_000)) }), /does not have that much left/);
-    await assert.rejects(sign({ ...budget, fromAllocationId: null }), /not that much money outside/);
+    await assert.rejects(sign({ ...budget, maxPayment: 0n }), /largest single payment/);
+    await assert.rejects(sign({ ...budget, amount: 0n }), /backup amount cannot be more/);
+    await assert.rejects(sign(budget), /do not have that much unallocated money/);
+    unallocated = BigInt(amount(1_000));
     send = async () => { throw new StellarExecutionError("refused", "SOROBAN_TRANSACTION_FAILED", false); };
     await assert.rejects(sign(budget), /refused/);
     assert.deepEqual(await limits(), before, "a refused budget must not move any money");
@@ -559,10 +561,10 @@ test("the manager creates a budget, adds a payee to it and moves money, all sign
     await sign(budget);
     const created = calls.at(-1);
     assert.ok(created?.method === "create_budget");
-    assert.deepEqual([created.name, created.allocationId, created.from], ["marketing_ads", 90, 1]);
+    assert.deepEqual([created.name, created.allocationId], ["marketing_ads", 90]);
     budgetId = (await db.query<{ id: string }>("SELECT id FROM allocations WHERE name = 'Marketing & Ads'")).rows[0]?.id ?? "";
     assert.equal((await limits())[budgetId], amount(1_000));
-    assert.equal(BigInt((await limits())[ids.alpha] ?? 0), BigInt(before[ids.alpha] ?? 0) - BigInt(amount(1_000)));
+    assert.equal((await limits())[ids.alpha], before[ids.alpha], "other budgets keep their money");
 
     const payee = { type: "set_payee" as const, name: "Ada Prints", address: newcomer, allocationIds: [budgetId] };
     await assert.rejects(sign({ ...payee, address: "GABC" }), /not a Stellar wallet address/);
@@ -575,21 +577,30 @@ test("the manager creates a budget, adds a payee to it and moves money, all sign
     await sign({ ...payee, allocationIds: [] });
     assert.equal((await directory()).some((item) => item.displayName === "Ada Prints"), false);
 
-    const move = { type: "move_money" as const, fromAllocationId: budgetId, toAllocationId: ids.alpha, reason: "Campaign cancelled" };
-    await assert.rejects(sign({ ...move, amount: BigInt(amount(901)) }), /does not have that much left/);
-    await sign({ ...move, amount: BigInt(amount(900)) });
-    assert.equal((await limits())[budgetId], amount(100), "the backup amount stays behind");
+    const add = { type: "add_money" as const, allocationId: budgetId, amount: BigInt(amount(250)) };
+    unallocated = BigInt(amount(249));
+    await assert.rejects(sign(add), /do not have that much unallocated money/);
+    unallocated = BigInt(amount(250));
+    await sign(add);
+    assert.equal((await limits())[budgetId], amount(1_250));
 
-    const remove = { type: "remove_budget" as const, allocationId: budgetId, toAllocationId: ids.alpha as string | null };
-    await assert.rejects(sign({ ...remove, toAllocationId: budgetId }), /different budget/);
+    const remove = { type: "remove_budget" as const, allocationId: budgetId };
     await db.query("UPDATE allocations SET protected_reserve_floor = 0, reserved_amount = 1 WHERE id = $1", [budgetId]);
     await assert.rejects(sign(remove), /holding money/);
     await db.query("UPDATE allocations SET reserved_amount = 0 WHERE id = $1", [budgetId]);
     await sign(remove);
-    assert.deepEqual(calls.at(-1), { method: "remove_budget", allocationId: 90, to: 1 });
-    assert.deepEqual(await limits(), before, "a removed budget gives everything back");
+    assert.deepEqual(calls.at(-1), { method: "remove_budget", allocationId: 90 });
+    assert.deepEqual(await limits(), before, "removing a budget leaves the others alone");
     const kept = await db.query("SELECT 1 FROM allocations WHERE id = $1 AND status = 'archived'", [budgetId]);
     assert.equal(kept.rowCount, 1, "the record stays for history");
+
+    // With nothing unallocated, a budget can still be made and waits for its money.
+    unallocated = 0n;
+    await sign({ ...budget, name: "Waiting", amount: 0n, backupAmount: 0n });
+    const waiting = (await db.query<{ id: string }>("SELECT id FROM allocations WHERE name = 'Waiting'")).rows[0]?.id ?? "";
+    assert.equal((await limits())[waiting], "0");
+    await db.query("DELETE FROM policy_configs WHERE allocation_id = $1", [waiting]);
+    await db.query("DELETE FROM allocations WHERE id = $1", [waiting]);
   } finally {
     if (budgetId) {
       await db.query("DELETE FROM policy_configs WHERE allocation_id = $1", [budgetId]);

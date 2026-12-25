@@ -63,6 +63,10 @@ Agencies, studios and other small teams that run several projects at once and pa
 5. **Pay.** The contract checks its own copy of the rules and sends the funds.
 6. **Record.** Balances update from the hold itself, and the payment links to its Stellar transactions.
 
+### Budgets stay separate
+
+Budgets never pay for each other. The total balance is everything the contract holds, and money that is not in a budget is **unallocated**. A new budget, or more money for an existing one, can only come from there (`create_budget` and `add_budget_money`). When nothing is unallocated, a new budget is created empty and waits until money is sent to the contract address and the manager adds it. Removing a budget makes its money unallocated again, and its past payments stay in the history.
+
 ### Backup amounts
 
 Part of each budget can be locked so that no payment can use it, approved or not. Only the financial manager can change that amount, on the Budgets page, by giving a reason and signing with their wallet. The contract checks the signature (`set_backup_amount`), and the change appears in the history.
@@ -139,7 +143,7 @@ The contract enforces the money rules independently. If the API made a mistake, 
 
 ## What is not finished
 
-- **The server key still sets up budgets.** It cannot approve payments or change the agent's limits, but it can create budgets and edit the list of approved payees in the contract. It cannot change the total or the backup amount of an existing budget. It also places holds.
+- **The server key places holds.** It cannot approve payments, change the agent's limits, add or remove budgets and payees, or give a budget money. The contract accepts those only from the financial manager's wallet.
 - **The financial manager's wallet can replace the contract's code.** This lets us add features without moving the funds, but whoever controls that wallet can change every rule. No other key can do it.
 - **The agent signs with that same server key**, not a separate one.
 - **The USDC is a test token** we issued on Testnet. It is not Circle's USDC.

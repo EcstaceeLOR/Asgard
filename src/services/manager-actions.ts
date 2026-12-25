@@ -32,7 +32,7 @@ interface PendingAction {
 }
 
 const SIGNING_WINDOW_MS = 5 * 60 * 1000;
-const BUDGET_CHANGES: readonly string[] = ["set_backup_amount", "create_budget", "move_money", "remove_budget", "set_payee"] satisfies BudgetChange["type"][];
+const BUDGET_CHANGES: readonly string[] = ["set_backup_amount", "create_budget", "add_money", "remove_budget", "set_payee"] satisfies BudgetChange["type"][];
 
 function isBudgetChange(action: ManagerAction): action is BudgetChange {
   return BUDGET_CHANGES.includes(action.type);
@@ -127,11 +127,13 @@ export class ManagerActionService {
     return { transactionHash, settlement: null };
   }
 
-  /** Money no budget has claimed, and whether newer contract code is waiting for the manager. */
-  async contractState(): Promise<{ unassignedAmount: bigint; updateWaiting: boolean } | null> {
+  /** The total balance, the part no budget has claimed, and whether newer contract code is waiting for the manager. */
+  async contractState(): Promise<{ balance: bigint; unassignedAmount: bigint; updateWaiting: boolean } | null> {
     if (!this.adapter) return null;
-    if (await this.adapter.pendingUpdate()) return { unassignedAmount: 0n, updateWaiting: true };
-    return { unassignedAmount: await this.adapter.unassignedAmount(), updateWaiting: false };
+    const [balance, unassignedAmount, update] = await Promise.all([
+      this.adapter.balance(), this.adapter.unassignedAmount(), this.adapter.pendingUpdate(),
+    ]);
+    return { balance, unassignedAmount, updateWaiting: update !== null };
   }
 
   private async buildCall(adapter: SorobanSettlementAdapter, organizationId: string, action: ManagerAction): Promise<ManagerCall> {

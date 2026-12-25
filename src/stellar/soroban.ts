@@ -52,8 +52,8 @@ function callArguments(call: ManagerCall): xdr.ScVal[] {
     case "approve": return [nativeToScVal(call.requestId, { type: "bytes" })];
     case "revoke_mandate": return [u32(call.allocationId)];
     case "set_backup_amount": return [u32(call.allocationId), i128(call.amount)];
-    case "remove_budget": return [u32(call.allocationId), call.to === null ? xdr.ScVal.scvVoid() : u32(call.to)];
-    case "move_budget_money": return [u32(call.from), u32(call.to), i128(call.amount)];
+    case "remove_budget": return [u32(call.allocationId)];
+    case "add_budget_money": return [u32(call.allocationId), i128(call.amount)];
     case "set_payee": return [address(call.recipient), xdr.ScVal.scvVec(call.allocationIds.map(u32))];
     case "upgrade": return [nativeToScVal(Buffer.from(call.wasmHash, "hex"), { type: "bytes" })];
     case "grant_mandate": return [
@@ -62,7 +62,6 @@ function callArguments(call: ManagerCall): xdr.ScVal[] {
     case "create_budget": return [
       u32(call.allocationId), symbol(call.name), i128(call.limit), i128(call.backupAmount), i128(call.maxPayment),
       xdr.ScVal.scvVec(call.categories.map(symbol)), xdr.ScVal.scvVec(call.recipients.map(address)),
-      call.from === null ? xdr.ScVal.scvVoid() : u32(call.from),
     ];
   }
 }
@@ -182,6 +181,10 @@ export class SorobanContractAdapter implements SorobanSettlementAdapter {
   async nextBudgetNumber(): Promise<number> {
     const ids = await this.read("list_allocation_ids", []) as number[];
     return Math.max(0, ...ids) + 1;
+  }
+
+  async balance(): Promise<bigint> {
+    return await this.read("treasury_balance", []) as bigint;
   }
 
   async unassignedAmount(): Promise<bigint> {
