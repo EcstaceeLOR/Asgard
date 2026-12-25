@@ -1,6 +1,10 @@
 import type { Metadata, Viewport } from "next";
+import { Inter, Plus_Jakarta_Sans } from "next/font/google";
 import { WorkspaceProvider } from "../lib/workspace";
 import "./globals.css";
+
+const body = Inter({ subsets: ["latin"], display: "swap", variable: "--font-inter" });
+const display = Plus_Jakarta_Sans({ subsets: ["latin"], display: "swap", variable: "--font-jakarta" });
 
 export const metadata: Metadata = {
   title: "Asgard · The right budget for every payment",
@@ -19,7 +23,7 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en">
+    <html lang="en" className={`${body.variable} ${display.variable}`}>
       <body>
         <WorkspaceProvider>{children}</WorkspaceProvider>
       </body>

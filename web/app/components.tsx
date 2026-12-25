@@ -36,7 +36,7 @@ export function Header({
   subtitle,
   eyebrow = "Asgard / Overview",
 }: {
-  title: string;
+  title: ReactNode;
   subtitle: string;
   eyebrow?: string;
 }) {
@@ -377,7 +377,7 @@ export function OverviewPage() {
     <AppShell>
       <Header
         eyebrow={orgName ? `Asgard / ${orgName}` : "Asgard / Overview"}
-        title={`Good day ${displayName}`}
+        title={<span className="greeting">Good day, <span>{displayName}</span></span>}
         subtitle={orgName ? `A simple view of ${orgName}'s money and budgets.` : "A simple view of your money and budgets."}
       />
       {error ? (
