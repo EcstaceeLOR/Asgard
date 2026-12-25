@@ -20,23 +20,23 @@ const balance = [
 ];
 
 const steps = [
-  { title: "Someone asks for a payment", text: "They say who to pay, how much and what it is for. They can pick a budget or let Asgard choose." },
+  { title: "Someone asks for a payment", text: "They write it in plain words to the payment agent, or fill in a form. If a detail is missing, the agent asks." },
   { title: "Asgard finds the right budget", text: "It checks every budget against your rules and shows why each one can or cannot pay." },
   { title: "The money is held", text: "The amount is set aside on Stellar straight away, so nobody else can promise the same funds." },
-  { title: "The financial manager decides", text: "One person approves or rejects. Approved payments are sent by a Stellar smart contract, and rejected ones free the money." },
+  { title: "The financial manager decides", text: "They approve with their own wallet, or sign a small limit in advance that lets the agent pay. A Stellar smart contract checks both." },
 ];
 
 const refusals = [
   { title: "Charging the wrong project", text: "If a request names Project Beta and Beta cannot pay, it is refused. Asgard never moves the cost to another project to make it fit." },
   { title: "Dipping into payroll", text: "Payroll is its own budget with its own allowed expenses. A supplier invoice cannot use it, however urgent it is." },
   { title: "Promising the same money twice", text: "When two people ask for the last 3,000 at the same moment, one request gets the hold and the other is refused." },
-  { title: "Paying without approval", text: "Each organization has one approver, its financial manager, who signs in with their own Stellar wallet." },
+  { title: "Paying without approval", text: "Only the financial manager's wallet can approve. The agent pays alone only inside a limit they signed, and the contract refuses anything above it." },
 ];
 
 const proof = [
-  { title: "The contract that holds the funds", text: "It keeps its own copy of every budget limit and refuses payments that break one.", href: `${explorer}/contract/CAUQQZVVBKH5S3T7TMMDUZLAGZGMCTX7MKNBOAWONDR6M42MHQJ5ZBNR` },
-  { title: "Money held when a payment was requested", text: "Set aside before anyone approved it.", href: `${explorer}/tx/9d10802daa642d0e7cf8c178b4bb1e56c2605d7e1a14713b247fb804ccdcf7e2` },
-  { title: "The same payment, sent after approval", text: "Paid from the hold to the contractor.", href: `${explorer}/tx/7a8352d008edd5e17ebda131d6305d6395a24ac13f97e96c0e67fc109db19aed` },
+  { title: "The contract that holds the funds", text: "It keeps its own copy of every budget limit and refuses payments that break one.", href: `${explorer}/contract/CAMWGQVJHKFETDF77JL4MP3L2H7MPDCPF6OLK2JAVHTT4NA4Y2T277TP` },
+  { title: "A payment the manager approved", text: "Signed with the manager's own wallet, on a test copy of the contract.", href: `${explorer}/tx/c90e5e0fe2c2b8e0eb4aaa65768fcc18f43d83196472b91e39fbe6ff9a47e8ce` },
+  { title: "A payment the agent made", text: "Sent inside a limit the manager had signed, on the same test copy.", href: `${explorer}/tx/6fb81ea2aa25e6b64aeb73592043961cbe8ce16ce8e7ed163b7a3bf9f8b05565` },
 ];
 
 export default function HomePage() {
@@ -121,7 +121,7 @@ export default function HomePage() {
         <section className="lp-section lp-proof" id="proof">
           <div>
             <h2>Check it yourself on Stellar</h2>
-            <p className="lp-lead">These links open a public Stellar explorer, outside Asgard. They show our contract and one complete test payment.</p>
+            <p className="lp-lead">These links open a public Stellar explorer, outside Asgard. They show our contract, a payment approved by a wallet, and one made by the agent.</p>
           </div>
           <ul>
             {proof.map((item) => (

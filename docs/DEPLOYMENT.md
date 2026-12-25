@@ -31,6 +31,7 @@ TREASURY_ASSET_CODE=USDC
 TREASURY_ASSET_ISSUER=G...
 TREASURY_ASSET_DECIMALS=7
 SOROBAN_ASSET_CONTRACT_ID=C...
+ASGARD_ADMIN_WALLET=G...   # financial manager; the only wallet the contract lets approve
 ```
 
 The signer must be funded on Testnet and is used as the contract deployer, approver, settlement operator, and treasury account recorded by Asgard. `SOROBAN_ASSET_CONTRACT_ID` must be the real Soroban contract ID for the configured issued asset, not the issuer account and not the treasury contract. For a classic issued asset, deploy its Stellar Asset Contract wrapper before using the ID:
