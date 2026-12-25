@@ -399,8 +399,6 @@ export class TreasuryRepository {
         LEFT JOIN allocations a ON a.id = p.allocation_id
         JOIN recipients r ON r.id = p.recipient_id
         LEFT JOIN settlements s ON s.payment_request_id = p.id
-        -- Archived budgets only ever moved the treasury between contracts, which is not spending.
-        WHERE a.status IS DISTINCT FROM 'archived'
         ORDER BY occurred_at DESC
         LIMIT 20
       `),
@@ -418,7 +416,11 @@ export class TreasuryRepository {
         FROM months m
         LEFT JOIN payment_requests p
           ON p.created_at >= m.month AND p.created_at < m.month + interval '1 month'
-          AND NOT EXISTS (SELECT 1 FROM allocations a WHERE a.id = p.allocation_id AND a.status = 'archived')
+          -- Moving the treasury to its own account is not spending.
+          AND NOT EXISTS (
+            SELECT 1 FROM recipients r JOIN treasury_accounts t ON t.id = r.treasury_id
+            WHERE r.id = p.recipient_id AND r.stellar_address = t.stellar_public_key
+          )
         GROUP BY m.month
         ORDER BY m.month ASC
       `),
