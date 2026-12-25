@@ -3,11 +3,13 @@
 import { Bot, CircleAlert, Send } from "lucide-react";
 import { useEffect, useState } from "react";
 import { AgentStatus, TreasuryOverview, apiGet, getErrorMessage } from "../../lib/api";
+import { useSpeech } from "../../lib/speech";
 import { useWorkspace } from "../../lib/workspace";
 import { ErrorPanel, Header, LoadingPanel } from "../components";
 import { AppShell } from "../navigation";
 import { AgentTurns, useAgentConversation } from "./conversation";
 import { AgentLimits } from "./limits";
+import { VoiceButton, VoiceStatus } from "./voice";
 
 const examples = [
   "Pay Dev Freelance 2 USDC for the Project Alpha website",
@@ -35,6 +37,7 @@ export default function AgentPage() {
 
   const conversation = useAgentConversation(() => void load());
   const { turns, answering, text, setText, busy, error, send, startOver } = conversation;
+  const speech = useSpeech(text, setText);
 
   const header = <Header eyebrow="Asgard / Agent" title="Payment agent" subtitle="Tell it who to pay, how much and what for. It finds the right budget and holds the money." />;
   if (loadError) return <AppShell>{header}<ErrorPanel message={loadError} onRetry={() => void load()} /></AppShell>;
@@ -62,15 +65,17 @@ export default function AgentPage() {
               <label className="field">
                 <span>{answering ? "Your answer" : "Your instruction"}</span>
                 <textarea
-                  className="input textarea" rows={2} maxLength={500} value={text} disabled={busy}
+                  className="input textarea" rows={2} maxLength={500} value={text} disabled={busy} readOnly={speech.listening}
                   onChange={(event) => setText(event.target.value)}
                   onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }}
                 />
               </label>
               <div className="action-row">
-                <button type="submit" className="btn btn-primary" disabled={busy || !text.trim()}><Send size={15} aria-hidden="true" />Send</button>
+                <button type="submit" className="btn btn-primary" disabled={busy || speech.listening || !text.trim()}><Send size={15} aria-hidden="true" />Send</button>
+                <VoiceButton speech={speech} disabled={busy} />
                 {answering && <button type="button" className="btn btn-ghost" disabled={busy} onClick={startOver}>Start over</button>}
               </div>
+              <VoiceStatus speech={speech} />
             </form>
           ) : (
             <div className="action-row"><button type="button" className="btn btn-primary" onClick={connectWallet}>Connect your wallet to give instructions</button></div>

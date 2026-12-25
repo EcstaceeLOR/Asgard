@@ -6,6 +6,8 @@
  * person's own words is treated as missing, never filled in.
  */
 
+import { hasUnclearNumber } from "./spoken.js";
+
 export interface Directory {
   assetCode: string;
   assetDecimals: number;
@@ -102,6 +104,9 @@ function blocker(text: string, directory: Directory): InstructionReading | null 
   if (foreign) return ask(`Asgard pays in ${directory.assetCode}. How much should I pay in ${directory.assetCode}?`);
   if (/\b(not|don'?t|do not|never|except|unless|if|every|each|monthly|weekly|tomorrow|later)\b/i.test(text)) {
     return ask("I can only make a payment now, with no conditions or repeats. Please say who to pay, how much and what for.");
+  }
+  if (hasUnclearNumber(text, directory.assetCode)) {
+    return ask(`I'm not sure of the amount. Please give the whole instruction with the amount in digits, such as 250 ${directory.assetCode}.`);
   }
   if (/-\s?\d/.test(text)) return ask("The amount must be more than zero. How much should I pay?");
   const project = text.match(/\b[Pp]roject\s+([A-Z][\w-]*)/);
