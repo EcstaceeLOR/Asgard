@@ -7,7 +7,6 @@ import {
   TransactionBuilder,
   nativeToScVal,
   scValToNative,
-  xdr,
 } from "@stellar/stellar-sdk";
 import { Api, BasicSleepStrategy, Server as RpcServer } from "@stellar/stellar-sdk/rpc";
 import type { StellarNetwork } from "../domain/types.js";
@@ -41,31 +40,6 @@ export function settlementReferenceBytes(paymentRequestId: string): Uint8Array {
 
 const NETWORK_ATTEMPTS = 4;
 
-const address = (value: string) => nativeToScVal(value, { type: "address" });
-const u32 = (value: number) => nativeToScVal(value, { type: "u32" });
-const i128 = (value: bigint) => nativeToScVal(value, { type: "i128" });
-const symbol = (value: string) => nativeToScVal(value, { type: "symbol" });
-
-/** The arguments that follow the manager's own address. */
-function callArguments(call: ManagerCall): xdr.ScVal[] {
-  switch (call.method) {
-    case "approve": return [nativeToScVal(call.requestId, { type: "bytes" })];
-    case "revoke_mandate": return [u32(call.allocationId)];
-    case "set_backup_amount": return [u32(call.allocationId), i128(call.amount)];
-    case "move_budget_money": return [u32(call.from), u32(call.to), i128(call.amount)];
-    case "set_payee": return [address(call.recipient), xdr.ScVal.scvVec(call.allocationIds.map(u32))];
-    case "upgrade": return [nativeToScVal(Buffer.from(call.wasmHash, "hex"), { type: "bytes" })];
-    case "grant_mandate": return [
-      u32(call.allocationId), address(call.agent), i128(call.maxPayment), i128(call.totalLimit), nativeToScVal(call.expiresAt, { type: "u64" }),
-    ];
-    case "create_budget": return [
-      u32(call.allocationId), symbol(call.name), i128(call.limit), i128(call.backupAmount), i128(call.maxPayment),
-      xdr.ScVal.scvVec(call.categories.map(symbol)), xdr.ScVal.scvVec(call.recipients.map(address)),
-      call.from === null ? xdr.ScVal.scvVoid() : u32(call.from),
-    ];
-  }
-}
-
 export class SorobanContractAdapter implements SorobanSettlementAdapter {
   private readonly contract: Contract;
   private readonly signer: Keypair;
@@ -73,7 +47,6 @@ export class SorobanContractAdapter implements SorobanSettlementAdapter {
   private readonly explorerBaseUrl: string;
   private queue: Promise<unknown> = Promise.resolve();
   private knownManager: string | null = null;
-  private upToDate = false;
 
   constructor(
     private readonly rpc: RpcServer,
@@ -81,7 +54,6 @@ export class SorobanContractAdapter implements SorobanSettlementAdapter {
     signerSecret: string,
     network: StellarNetwork,
     private readonly retryDelayMs = 1_000,
-    private readonly latestWasmHash: string | null = null,
   ) {
     this.contract = new Contract(contractId);
     this.signer = Keypair.fromSecret(signerSecret);
@@ -173,37 +145,28 @@ export class SorobanContractAdapter implements SorobanSettlementAdapter {
       : null;
   }
 
-  async confirmed(transactionHash: string): Promise<boolean> {
-    const result = await this.rpc.pollTransaction(transactionHash, { attempts: 15, sleepStrategy: () => 2_000 });
-    return result.status === Api.GetTransactionStatus.SUCCESS;
-  }
-
-  async nextBudgetNumber(): Promise<number> {
-    const ids = await this.read("list_allocation_ids", []) as number[];
-    return Math.max(0, ...ids) + 1;
-  }
-
-  async unassignedAmount(): Promise<bigint> {
-    return await this.read("unassigned_amount", []) as bigint;
-  }
-
-  async canReceive(address: string): Promise<boolean> {
-    const asset = await this.read("asset", []) as string;
-    // The asset contract cannot report a balance for a wallet that has not added the asset.
-    return await this.read("balance", [nativeToScVal(address, { type: "address" })], /trustline|account entry|Error\(Contract, #(6|13)\)/i, new Contract(asset)) !== null;
-  }
-
-  async pendingUpdate(): Promise<string | null> {
-    if (!this.latestWasmHash) return null;
-    if (!this.upToDate) {
-      const code = await this.rpc.getContractWasmByContractId(this.contract.contractId());
-      this.upToDate = createHash("sha256").update(code).digest("hex") === this.latestWasmHash;
-    }
-    return this.upToDate ? null : this.latestWasmHash;
+  async backupAmount(allocationId: number): Promise<bigint | null> {
+    const value = await this.read("get_allocation", [nativeToScVal(allocationId, { type: "u32" })]) as
+      { protected_reserve_floor?: unknown } | null;
+    return typeof value?.protected_reserve_floor === "bigint" ? value.protected_reserve_floor : null;
   }
 
   async prepareForWallet(wallet: string, call: ManagerCall): Promise<WalletTransaction> {
-    const args = [address(wallet), ...callArguments(call)];
+    const manager = nativeToScVal(wallet, { type: "address" });
+    const args = call.method === "approve"
+      ? [manager, nativeToScVal(call.requestId, { type: "bytes" })]
+      : call.method === "revoke_mandate"
+        ? [manager, nativeToScVal(call.allocationId, { type: "u32" })]
+        : call.method === "set_backup_amount"
+        ? [manager, nativeToScVal(call.allocationId, { type: "u32" }), nativeToScVal(call.amount, { type: "i128" })]
+        : [
+          manager,
+          nativeToScVal(call.allocationId, { type: "u32" }),
+          nativeToScVal(call.agent, { type: "address" }),
+          nativeToScVal(call.maxPayment, { type: "i128" }),
+          nativeToScVal(call.totalLimit, { type: "i128" }),
+          nativeToScVal(call.expiresAt, { type: "u64" }),
+        ];
     try {
       const account = await this.walletAccount(wallet);
       const raw = new TransactionBuilder(account, { fee: "1000000", networkPassphrase: this.networkPassphrase })
@@ -254,10 +217,10 @@ export class SorobanContractAdapter implements SorobanSettlementAdapter {
   }
 
   /** Reads contract state by simulation. Errors matching `missing` mean the value does not exist. */
-  private async read(method: string, args: ReturnType<typeof nativeToScVal>[], missing?: RegExp, contract = this.contract): Promise<unknown> {
+  private async read(method: string, args: ReturnType<typeof nativeToScVal>[], missing?: RegExp): Promise<unknown> {
     const source = new Account(this.signer.publicKey(), "0");
     const transaction = new TransactionBuilder(source, { fee: "100", networkPassphrase: this.networkPassphrase })
-      .addOperation(contract.call(method, ...args))
+      .addOperation(this.contract.call(method, ...args))
       .setTimeout(30)
       .build();
     const result = await this.rpc.simulateTransaction(transaction);
@@ -363,8 +326,7 @@ export function createSorobanAdapter(
   contractId: string,
   signerSecret: string | undefined,
   network: StellarNetwork,
-  latestWasmHash: string | null = null,
 ): SorobanContractAdapter | null {
   if (!signerSecret) return null;
-  return new SorobanContractAdapter(new RpcServer(rpcUrl), contractId, signerSecret, network, undefined, latestWasmHash);
+  return new SorobanContractAdapter(new RpcServer(rpcUrl), contractId, signerSecret, network);
 }

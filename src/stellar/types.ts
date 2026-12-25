@@ -28,14 +28,7 @@ export type ManagerCall =
   | { method: "approve"; requestId: Uint8Array }
   | { method: "grant_mandate"; allocationId: number; agent: string; maxPayment: bigint; totalLimit: bigint; expiresAt: bigint }
   | { method: "revoke_mandate"; allocationId: number }
-  | { method: "set_backup_amount"; allocationId: number; amount: bigint }
-  | {
-    method: "create_budget"; allocationId: number; name: string; limit: bigint; backupAmount: bigint; maxPayment: bigint;
-    categories: string[]; recipients: string[]; from: number | null;
-  }
-  | { method: "move_budget_money"; from: number; to: number; amount: bigint }
-  | { method: "set_payee"; recipient: string; allocationIds: number[] }
-  | { method: "upgrade"; wasmHash: string };
+  | { method: "set_backup_amount"; allocationId: number; amount: bigint };
 
 export interface WalletTransaction {
   transactionXdr: string;
@@ -49,16 +42,7 @@ export interface SorobanSettlementAdapter {
   manager(): Promise<string | null>;
   reservationStatus(requestId: Uint8Array): Promise<string | null>;
   mandate(allocationId: number): Promise<OnChainMandate | null>;
-  /** Whether a transaction whose reply was lost went through after all. */
-  confirmed(transactionHash: string): Promise<boolean>;
-  /** The number the contract will give the next budget. */
-  nextBudgetNumber(): Promise<number>;
-  /** Money in the contract that no budget has claimed. */
-  unassignedAmount(): Promise<bigint>;
-  /** Whether a wallet can hold the treasury asset. */
-  canReceive(address: string): Promise<boolean>;
-  /** Hash of newer contract code waiting for the manager's signature, or null when up to date. */
-  pendingUpdate(): Promise<string | null>;
+  backupAmount(allocationId: number): Promise<bigint | null>;
   agentPay(requestId: Uint8Array, settlementRef: Uint8Array): Promise<StellarTransactionEvidence>;
   prepareForWallet(wallet: string, call: ManagerCall): Promise<WalletTransaction>;
   submitSigned(signedXdr: string, expectedHash: string): Promise<StellarTransactionEvidence>;

@@ -3502,7 +3502,7 @@ button.table-row:hover,
 /* Landing page */
 
 /* ------------------------------------------------------------------ */
-/* Budgets and payees                                                  */
+/* Budgets                                                             */
 /* ------------------------------------------------------------------ */
 
 .budget-cards { display: grid; gap: 10px; }
@@ -3524,35 +3524,13 @@ button.table-row:hover,
 .budget-key .backup::before { background: #6f66a3; }
 .allocation-layout h3 + .policy-list { margin-top: 12px; }
 
-.payees { margin-top: 14px; }
 .payee-list { display: grid; margin: 0; padding: 0; list-style: none; }
-.payee-list li { display: grid; grid-template-columns: 40px minmax(140px, 0.8fr) minmax(0, 1.4fr) auto; align-items: center; gap: 14px; padding: 13px 0; border-top: 1px solid rgba(168, 151, 255, 0.12); }
+.payee-list li { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; align-items: center; gap: 13px; padding: 12px 0; }
+.payee-list li + li { border-top: 1px solid rgba(168, 151, 255, 0.12); }
 .payee-initial { display: grid; width: 40px; height: 40px; place-items: center; border-radius: 50%; background: linear-gradient(145deg, #7a4bea, #43259c); color: #fff; font-size: 16px; font-weight: 700; }
 .payee-name strong { display: block; font-size: 15px; }
 .payee-name a { color: var(--muted); font-size: 13px; }
 .payee-name a:hover { color: #fff; text-decoration: underline; }
-.payee-list .tag-list { margin: 0; }
-
-.contract-update { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 18px; margin-bottom: 14px; border-color: rgba(95, 231, 186, 0.45); background: linear-gradient(110deg, rgba(24, 96, 75, 0.36), rgba(17, 14, 42, 0.9)); }
-.contract-update h2 { font-size: 17px; }
-.contract-update p { max-width: 74ch; margin-top: 5px; color: #c9e6dc; font-size: 14px; line-height: 1.5; }
-
-dialog.signed-form { margin: auto; color: inherit; width: min(calc(100% - 28px), 600px); }
-dialog.signed-form::backdrop { background: rgba(5, 4, 14, 0.76); backdrop-filter: blur(6px); }
-.signed-form form { display: grid; gap: 15px; }
-.signed-form .modal-actions { margin-top: 4px; }
-.signed-form .btn-danger { margin-right: auto; }
-.input-address { font-family: var(--font-mono); font-size: 13px; }
-.input[readonly] { color: var(--muted); }
-.choices { min-width: 0; margin: 0; padding: 0; border: 0; }
-.choices legend { padding: 0; color: #dcd6f2; font-size: 13px; font-weight: 650; }
-.choices > div { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 9px; }
-.choices label { position: relative; cursor: pointer; }
-.choices input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
-.choices span { display: block; padding: 9px 14px; border: 1px solid var(--line-strong); border-radius: 11px; background: rgba(8, 7, 22, 0.6); color: #d9d3ef; font-size: 14px; font-weight: 550; transition: background 0.16s ease, border-color 0.16s ease; }
-.choices label:hover span { border-color: var(--violet-bright); }
-.choices input:checked + span { border-color: var(--violet-bright); background: linear-gradient(110deg, #5d2ed2, #7c43e6); color: #fff; }
-.choices input:focus-visible + span { outline: 2px solid var(--violet-bright); outline-offset: 2px; }
 
 /* Long words and addresses may not push a panel wider than its column. */
 .settings-stack { grid-template-columns: minmax(0, 1fr); }
@@ -3587,10 +3565,6 @@ dialog.signed-form::backdrop { background: rgba(5, 4, 14, 0.76); backdrop-filter
   .labelled > span::before { content: attr(data-label); display: block; margin-bottom: 1px; color: var(--muted); font-size: 12px; }
   .report-table .labelled { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .monthly-values { flex-direction: row; }
-  .payee-list li { grid-template-columns: 40px minmax(0, 1fr) auto; }
-  .payee-list .tag-list { grid-column: 2 / -1; grid-row: 2; }
-  .contract-update { grid-template-columns: minmax(0, 1fr); }
-  .signed-form .btn-danger { margin-right: 0; }
 }
 
 @media (max-width: 420px) {

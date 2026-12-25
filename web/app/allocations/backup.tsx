@@ -2,7 +2,7 @@
 
 import { Check, CircleAlert, Loader2, LockKeyhole } from "lucide-react";
 import { FormEvent, useState } from "react";
-import { Allocation, TreasuryOverview, allocationAvailable, asBigInt, formatMoney, getErrorMessage, parseMoneyOrZero } from "../../lib/api";
+import { Allocation, TreasuryOverview, allocationAvailable, asBigInt, formatMoney, getErrorMessage, parseMoneyInput } from "../../lib/api";
 import { useWorkspace } from "../../lib/workspace";
 
 export function BackupAmount({ allocation, asset, onChanged }: { allocation: Allocation; asset: TreasuryOverview["asset"]; onChanged: () => void }) {
@@ -18,7 +18,7 @@ export function BackupAmount({ allocation, asset, onChanged }: { allocation: All
   const money = (value: bigint) => formatMoney(value, asset.decimals, asset.code);
   const current = asBigInt(allocation.protectedReserveFloor);
   const most = allocationAvailable(allocation) + current;
-  const parse = () => parseMoneyOrZero(amount, asset.decimals);
+  const parse = () => /^0+(\.0+)?$/.test(amount.trim()) ? 0n : BigInt(parseMoneyInput(amount, asset.decimals));
   let next: bigint | null = null;
   try {
     next = parse();

@@ -36,12 +36,6 @@ export interface AllocationDetails {
   recipients: Array<{ id: string; displayName: string; stellarAddress: string; approved: boolean }>;
 }
 
-/** Everything a budget can be built from. */
-export interface Directory {
-  payees: Array<{ id: string; displayName: string; stellarAddress: string; allocationIds: string[] }>;
-  categories: Array<{ key: string; name: string; description: string | null }>;
-}
-
 export interface ActivityTransaction {
   id: string;
   requestKey: string;
@@ -382,23 +376,6 @@ export class TreasuryRepository {
         approved: row.approved,
       })),
     };
-  }
-
-  async getDirectory(): Promise<Directory> {
-    const [payees, categories] = await Promise.all([
-      this.pool.query<{ id: string; displayName: string; stellarAddress: string; allocationIds: string[] }>(`
-        SELECT r.id, r.display_name AS "displayName", r.stellar_address AS "stellarAddress",
-               COALESCE(array_agg(a.id::text ORDER BY a.created_at) FILTER (WHERE a.id IS NOT NULL), '{}') AS "allocationIds"
-        FROM recipients r
-        LEFT JOIN allocation_recipients ar ON ar.recipient_id = r.id
-        LEFT JOIN allocations a ON a.id = ar.allocation_id AND a.status <> 'archived'
-        WHERE r.approved
-        GROUP BY r.id
-        ORDER BY r.display_name
-      `),
-      this.pool.query<Directory["categories"][number]>("SELECT key, name, description FROM expense_categories ORDER BY name"),
-    ]);
-    return { payees: payees.rows, categories: categories.rows };
   }
 
   async getActivity(): Promise<TreasuryActivity> {

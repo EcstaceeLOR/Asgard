@@ -34,8 +34,6 @@ pub enum Error {
     MandateExpired = 23,
     MandateExceeded = 24,
     InvalidMandate = 25,
-    BudgetNumberTaken = 26,
-    NotEnoughUnassigned = 27,
 }
 
 #[contracttype]
@@ -250,15 +248,6 @@ pub struct BackupAmountSet {
 }
 
 #[contractevent]
-pub struct BudgetMoneyMoved {
-    #[topic]
-    pub from: u32,
-    #[topic]
-    pub to: u32,
-    pub amount: i128,
-}
-
-#[contractevent]
 pub struct MandateRevoked {
     #[topic]
     pub allocation_id: u32,
@@ -275,7 +264,6 @@ pub struct AgentPayment {
 }
 
 #[contracttype]
-#[derive(Clone)]
 enum DataKey {
     Admin,
     Asset,
@@ -452,7 +440,7 @@ impl TreasuryContract {
         protected_reserve_floor: i128,
         max_single_payment: i128,
     ) -> Result<u32, Error> {
-        Self::require_setup(&env, &caller)?;
+        Self::require_admin(&env, &caller)?;
         Self::validate_limits(limit, protected_reserve_floor, max_single_payment)?;
         let id: u32 = env
             .storage()
@@ -519,141 +507,6 @@ impl TreasuryContract {
 
     /// Once there is a financial manager, the admin can no longer change a budget's limit or
     /// backup amount here. Either one could free money the manager has locked.
-    /// Adds a budget with its rules in one signed step. The money comes out of the `from` budget,
-    /// or, without one, from money in the contract that no budget has claimed. `allocation_id` must
-    /// be the next free number, so a signed request can never create the same budget twice.
-    pub fn create_budget(
-        env: Env,
-        manager: Address,
-        allocation_id: u32,
-        name: Symbol,
-        limit: i128,
-        backup_amount: i128,
-        max_single_payment: i128,
-        categories: Vec<Symbol>,
-        recipients: Vec<Address>,
-        from: Option<u32>,
-    ) -> Result<(), Error> {
-        Self::require_manager(&env, &manager)?;
-        Self::validate_limits(limit, backup_amount, max_single_payment)?;
-        if allocation_id != Self::next_allocation_id(&env) {
-            return Err(Error::BudgetNumberTaken);
-        }
-        match from {
-            Some(source) => Self::take_from(&env, source, limit)?,
-            None => {
-                if limit > Self::unassigned_amount(env.clone())? {
-                    return Err(Error::NotEnoughUnassigned);
-                }
-            }
-        }
-        let storage = env.storage().persistent();
-        storage.set(
-            &DataKey::Allocation(allocation_id),
-            &Allocation {
-                id: allocation_id,
-                name: name.clone(),
-                limit,
-                protected_reserve_floor: backup_amount,
-                reserved: 0,
-                spent: 0,
-                active: true,
-            },
-        );
-        storage.set(
-            &DataKey::Policy(allocation_id),
-            &Policy { max_single_payment },
-        );
-        for category in categories.iter() {
-            storage.set(&DataKey::AllocationCategory(allocation_id, category), &true);
-        }
-        for recipient in recipients.iter() {
-            if !Self::read_bool(&env, DataKey::Recipient(recipient.clone())) {
-                return Err(Error::RecipientNotApproved);
-            }
-            storage.set(
-                &DataKey::AllocationRecipient(allocation_id, recipient),
-                &true,
-            );
-        }
-        env.storage()
-            .instance()
-            .set(&DataKey::NextAllocationId, &(allocation_id + 1));
-        AllocationCreated {
-            allocation_id,
-            name,
-            limit,
-            protected_reserve_floor: backup_amount,
-        }
-        .publish(&env);
-        Ok(())
-    }
-
-    /// Moves unspent money between two budgets. Held money and the backup amount stay put.
-    pub fn move_budget_money(
-        env: Env,
-        manager: Address,
-        from: u32,
-        to: u32,
-        amount: i128,
-    ) -> Result<(), Error> {
-        Self::require_manager(&env, &manager)?;
-        if amount <= 0 || from == to {
-            return Err(Error::InvalidAmount);
-        }
-        Self::take_from(&env, from, amount)?;
-        let mut target = Self::read_allocation(&env, to)?;
-        if !target.active {
-            return Err(Error::AllocationInactive);
-        }
-        target.limit += amount;
-        env.storage()
-            .persistent()
-            .set(&DataKey::Allocation(to), &target);
-        BudgetMoneyMoved { from, to, amount }.publish(&env);
-        Ok(())
-    }
-
-    /// Sets exactly which budgets may pay `recipient`. An empty list means nobody may pay them.
-    pub fn set_payee(
-        env: Env,
-        manager: Address,
-        recipient: Address,
-        allocation_ids: Vec<u32>,
-    ) -> Result<(), Error> {
-        Self::require_manager(&env, &manager)?;
-        for id in allocation_ids.iter() {
-            Self::read_allocation(&env, id)?;
-        }
-        let approved = !allocation_ids.is_empty();
-        let storage = env.storage().persistent();
-        storage.set(&DataKey::Recipient(recipient.clone()), &approved);
-        for id in 1..Self::next_allocation_id(&env) {
-            let key = DataKey::AllocationRecipient(id, recipient.clone());
-            let allowed = allocation_ids.contains(id);
-            if Self::read_bool(&env, key.clone()) != allowed {
-                storage.set(&key, &allowed);
-            }
-        }
-        RecipientUpdated {
-            recipient,
-            approved,
-        }
-        .publish(&env);
-        Ok(())
-    }
-
-    /// Money in the contract that no budget has claimed.
-    pub fn unassigned_amount(env: Env) -> Result<i128, Error> {
-        let mut unassigned = Self::treasury_balance(env.clone())?;
-        for id in 1..Self::next_allocation_id(&env) {
-            if let Ok(allocation) = Self::read_allocation(&env, id) {
-                unassigned -= allocation.limit - allocation.spent;
-            }
-        }
-        Ok(unassigned.max(0))
-    }
-
     pub fn configure_allocation(
         env: Env,
         caller: Address,
@@ -704,7 +557,7 @@ impl TreasuryContract {
         allocation_id: u32,
         max_single_payment: i128,
     ) -> Result<(), Error> {
-        Self::require_setup(&env, &caller)?;
+        Self::require_admin(&env, &caller)?;
         if max_single_payment < 0 {
             return Err(Error::InvalidPaymentLimit);
         }
@@ -730,7 +583,7 @@ impl TreasuryContract {
         recipient: Address,
         approved: bool,
     ) -> Result<(), Error> {
-        Self::require_setup(&env, &caller)?;
+        Self::require_admin(&env, &caller)?;
         env.storage()
             .persistent()
             .set(&DataKey::Recipient(recipient.clone()), &approved);
@@ -749,7 +602,7 @@ impl TreasuryContract {
         recipient: Address,
         allowed: bool,
     ) -> Result<(), Error> {
-        Self::require_setup(&env, &caller)?;
+        Self::require_admin(&env, &caller)?;
         Self::read_allocation(&env, allocation_id)?;
         env.storage().persistent().set(
             &DataKey::AllocationRecipient(allocation_id, recipient.clone()),
@@ -771,7 +624,7 @@ impl TreasuryContract {
         category: Symbol,
         allowed: bool,
     ) -> Result<(), Error> {
-        Self::require_setup(&env, &caller)?;
+        Self::require_admin(&env, &caller)?;
         Self::read_allocation(&env, allocation_id)?;
         env.storage().persistent().set(
             &DataKey::AllocationCategory(allocation_id, category.clone()),
@@ -1206,42 +1059,6 @@ impl TreasuryContract {
         Ok(())
     }
 
-    /// The admin sets up a new contract. Once a manager is named, only they can change who and
-    /// what gets paid.
-    fn require_setup(env: &Env, caller: &Address) -> Result<(), Error> {
-        Self::require_admin(env, caller)?;
-        if Self::read_manager(env).is_some() {
-            return Err(Error::Unauthorized);
-        }
-        Ok(())
-    }
-
-    fn next_allocation_id(env: &Env) -> u32 {
-        env.storage()
-            .instance()
-            .get(&DataKey::NextAllocationId)
-            .unwrap_or(1)
-    }
-
-    fn take_from(env: &Env, allocation_id: u32, amount: i128) -> Result<(), Error> {
-        let mut allocation = Self::read_allocation(env, allocation_id)?;
-        if !allocation.active {
-            return Err(Error::AllocationInactive);
-        }
-        let free = allocation.limit
-            - allocation.reserved
-            - allocation.spent
-            - allocation.protected_reserve_floor;
-        if amount > free {
-            return Err(Error::InsufficientAvailableFunds);
-        }
-        allocation.limit -= amount;
-        env.storage()
-            .persistent()
-            .set(&DataKey::Allocation(allocation_id), &allocation);
-        Ok(())
-    }
-
     fn read_bool(env: &Env, key: DataKey) -> bool {
         env.storage().persistent().get(&key).unwrap_or(false)
     }
@@ -1475,199 +1292,6 @@ mod test {
         assert_eq!(negative, Ok(Error::InvalidReserveFloor));
         client.set_backup_amount(&manager, &1, &100);
         assert_eq!(client.available_amount(&1), 0);
-    }
-
-    #[test]
-    fn only_the_manager_can_change_budgets_and_payees_once_named() {
-        let (env, client, admin, _, _, recipient) = setup();
-        client.set_manager(&admin, &Address::generate(&env));
-        let refused = Ok(Error::Unauthorized);
-        let dev = symbol_short!("dev");
-        let (categories, nobody) = (Vec::from_array(&env, [dev.clone()]), Vec::new(&env));
-        assert_eq!(
-            client
-                .try_create_allocation(&admin, &dev, &100, &0, &100)
-                .unwrap_err(),
-            refused
-        );
-        assert_eq!(
-            client
-                .try_set_payment_limit(&admin, &1, &1_000)
-                .unwrap_err(),
-            refused
-        );
-        assert_eq!(
-            client
-                .try_set_recipient_approval(&admin, &recipient, &true)
-                .unwrap_err(),
-            refused
-        );
-        assert_eq!(
-            client
-                .try_set_allocation_recipient(&admin, &1, &recipient, &true)
-                .unwrap_err(),
-            refused
-        );
-        assert_eq!(
-            client
-                .try_set_allocation_category(&admin, &1, &dev, &true)
-                .unwrap_err(),
-            refused
-        );
-        assert_eq!(
-            client
-                .try_create_budget(&admin, &2, &dev, &100, &0, &100, &categories, &nobody, &None)
-                .unwrap_err(),
-            refused
-        );
-        assert_eq!(
-            client
-                .try_move_budget_money(&admin, &1, &1, &1)
-                .unwrap_err(),
-            refused
-        );
-        assert_eq!(
-            client
-                .try_set_payee(&admin, &recipient, &Vec::from_array(&env, [1u32]))
-                .unwrap_err(),
-            refused
-        );
-    }
-
-    #[test]
-    fn a_new_budget_only_uses_money_that_is_really_there() {
-        let (env, client, admin, requester, _, recipient) = setup();
-        let manager = Address::generate(&env);
-        client.set_manager(&admin, &manager);
-        let design = symbol_short!("design");
-        let categories = Vec::from_array(&env, [design.clone()]);
-        let payees = Vec::from_array(&env, [recipient.clone()]);
-        // 100,000 was deposited and alpha claims 1,000 of it.
-        assert_eq!(client.unassigned_amount(), 99_000);
-        let create = |id: u32, limit: i128, from: Option<u32>| {
-            client.try_create_budget(
-                &manager, &id, &design, &limit, &10, &50, &categories, &payees, &from,
-            )
-        };
-        assert_eq!(
-            create(2, 99_001, None).unwrap_err(),
-            Ok(Error::NotEnoughUnassigned)
-        );
-        assert_eq!(
-            create(3, 100, None).unwrap_err(),
-            Ok(Error::BudgetNumberTaken)
-        );
-        create(2, 99_000, None).unwrap().unwrap();
-        assert_eq!(client.unassigned_amount(), 0);
-        assert_eq!(
-            create(3, 1, None).unwrap_err(),
-            Ok(Error::InvalidReserveFloor)
-        );
-        assert_eq!(
-            create(3, 1_001, Some(1)).unwrap_err(),
-            Ok(Error::InsufficientAvailableFunds)
-        );
-        create(3, 400, Some(1)).unwrap().unwrap();
-        assert_eq!(client.get_allocation(&1).limit, 600);
-        assert_eq!(client.unassigned_amount(), 0);
-        // The new budget can pay its payee for its own type of spending, up to its own limit.
-        let reserve = |id: u8, amount: i128, category: Symbol| {
-            client.try_reserve(
-                &requester,
-                &request_id(&env, id),
-                &3,
-                &recipient,
-                &amount,
-                &category,
-                &100,
-            )
-        };
-        reserve(1, 50, design.clone()).unwrap().unwrap();
-        assert_eq!(
-            reserve(2, 51, design).unwrap_err(),
-            Ok(Error::PaymentExceedsLimit)
-        );
-        assert_eq!(
-            reserve(3, 5, symbol_short!("dev")).unwrap_err(),
-            Ok(Error::CategoryNotAllowed)
-        );
-    }
-
-    #[test]
-    fn a_new_budget_cannot_name_an_unapproved_payee() {
-        let (env, client, admin, _, _, _) = setup();
-        let manager = Address::generate(&env);
-        client.set_manager(&admin, &manager);
-        let name = symbol_short!("design");
-        let stranger = Vec::from_array(&env, [Address::generate(&env)]);
-        let error = client
-            .try_create_budget(
-                &manager,
-                &2,
-                &name,
-                &100,
-                &0,
-                &100,
-                &Vec::from_array(&env, [name.clone()]),
-                &stranger,
-                &Some(1),
-            )
-            .unwrap_err();
-        assert_eq!(error, Ok(Error::RecipientNotApproved));
-        assert_eq!(client.get_allocation(&1).limit, 1_000);
-    }
-
-    #[test]
-    fn moving_money_leaves_holds_and_the_backup_amount_alone() {
-        let (env, client, admin, requester, _, recipient) = setup();
-        let manager = Address::generate(&env);
-        client.create_allocation(&admin, &symbol_short!("beta"), &500, &0, &500);
-        client.set_manager(&admin, &manager);
-        client.set_backup_amount(&manager, &1, &300);
-        hold(&env, &client, &requester, &recipient, 1, 200);
-        let too_much = client
-            .try_move_budget_money(&manager, &1, &2, &501)
-            .unwrap_err();
-        assert_eq!(too_much, Ok(Error::InsufficientAvailableFunds));
-        for (from, to, amount) in [(1, 1, 5), (1, 2, 0), (1, 2, -5)] {
-            let invalid = client
-                .try_move_budget_money(&manager, &from, &to, &amount)
-                .unwrap_err();
-            assert_eq!(invalid, Ok(Error::InvalidAmount));
-        }
-        client.move_budget_money(&manager, &1, &2, &500);
-        assert_eq!(client.available_amount(&1), 0);
-        assert_eq!(client.available_amount(&2), 1_000);
-        assert_eq!(client.get_allocation(&1).protected_reserve_floor, 300);
-    }
-
-    #[test]
-    fn a_payee_can_only_be_paid_from_the_budgets_listed() {
-        let (env, client, admin, requester, _, recipient) = setup();
-        let manager = Address::generate(&env);
-        client.create_allocation(&admin, &symbol_short!("beta"), &500, &0, &500);
-        client.set_allocation_category(&admin, &2, &symbol_short!("dev"), &true);
-        client.set_manager(&admin, &manager);
-        let pay = |id: u8, allocation: u32| {
-            client.try_reserve(
-                &requester,
-                &request_id(&env, id),
-                &allocation,
-                &recipient,
-                &5,
-                &symbol_short!("dev"),
-                &100,
-            )
-        };
-        client.set_payee(&manager, &recipient, &Vec::from_array(&env, [2u32]));
-        pay(1, 2).unwrap().unwrap();
-        assert_eq!(pay(2, 1).unwrap_err(), Ok(Error::RecipientNotAllowed));
-        client.set_payee(&manager, &recipient, &Vec::new(&env));
-        assert_eq!(pay(3, 2).unwrap_err(), Ok(Error::RecipientNotApproved));
-        let missing = client
-            .try_set_payee(&manager, &recipient, &Vec::from_array(&env, [9u32]))
-            .unwrap_err();
-        assert_eq!(missing, Ok(Error::AllocationNotFound));
     }
 
     #[test]
