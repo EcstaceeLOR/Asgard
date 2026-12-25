@@ -18,7 +18,6 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   ActivityTransaction,
   Allocation,
-  AllocationDetails,
   Directory,
   TreasuryActivity,
   TreasuryOverview,
@@ -31,7 +30,6 @@ import {
   networkLabel,
 } from "../lib/api";
 import { AskAsgard } from "./agent/ask";
-import { ApprovalRule } from "./approval-rule";
 import { shareUsed } from "../lib/share";
 import { useWorkspace, WalletControl } from "../lib/workspace";
 import { AppShell, NotificationLink, SearchButton } from "./navigation";
@@ -282,49 +280,34 @@ function TransactionList({ transactions, decimals, code }: { transactions: Activ
   );
 }
 
-function PolicyPanel({ allocations, details, asset }: { allocations: Allocation[]; details: AllocationDetails | null; asset: TreasuryOverview["asset"] }) {
-  const { code, decimals } = asset;
-  const protectedCount = allocations.filter((allocation) => asBigInt(allocation.protectedReserveFloor) > 0n).length;
+/** True for every budget, because the contract enforces them. Each budget's own amounts are on Budgets. */
+const SAFETY_RULES = [
+  "Budgets never take money from each other.",
+  "A budget pays only the people and types of spending you chose for it.",
+  "No payment can go above its budget's limit for one payment.",
+  "The financial manager approves every payment, unless it fits a limit they signed for the agent.",
+  "Backup amounts stay locked until the financial manager changes them.",
+];
+
+function PolicyPanel() {
   return (
     <aside className="panel panel-pad policy-panel">
       <div className="panel-heading">
         <div>
           <div className="eyebrow eyebrow-mint">Spending rules</div>
           <h2>Your safety rules</h2>
-          <p>{details ? `${details.allocation.name} · these rules apply` : "Simple rules that check every payment"}</p>
+          <p>These apply to every budget</p>
         </div>
         <span className="panel-glyph"><ShieldCheck size={20} aria-hidden="true" /></span>
       </div>
-      {details?.policy ? (
-        <div className="policy-list">
-          <div className="policy-item">
-            <Check size={16} aria-hidden="true" />
-            <span>One payment can be up to {formatMoney(details.policy.maxSinglePaymentAmount, decimals, code)}.</span>
-          </div>
-          <div className="policy-item">
-            <Check size={16} aria-hidden="true" />
-            <span><ApprovalRule allocationId={details.allocation.id} required={details.policy.requiresApproval} asset={asset} /></span>
-          </div>
-          <div className="policy-item">
-            <Check size={16} aria-hidden="true" />
-            <span>{asBigInt(details.allocation.protectedReserveFloor) > 0n ? `${formatMoney(details.allocation.protectedReserveFloor, decimals, code)} is kept safe as a backup amount.` : "No backup amount is set for this budget."}</span>
-          </div>
-        </div>
-      ) : (
-        <div className="policy-summary">
-          <div className="policy-fact">
-            <span className="policy-fact-value">{allocations.length}</span>
-            <span className="policy-fact-label">active budget{allocations.length === 1 ? "" : "s"}</span>
-          </div>
-          <div className="policy-fact">
-            <span className="policy-fact-value">{protectedCount}</span>
-            <span className="policy-fact-label">budget{protectedCount === 1 ? "" : "s"} with a backup amount</span>
-          </div>
-        </div>
-      )}
+      <div className="policy-list">
+        {SAFETY_RULES.map((rule) => (
+          <div className="policy-item" key={rule}><Check size={16} aria-hidden="true" /><span>{rule}</span></div>
+        ))}
+      </div>
       <div className="policy-footer">
         <ShieldCheck size={16} aria-hidden="true" />
-        <span>Every payment is checked against your rules before it is approved.</span>
+        <span>The Stellar contract checks these rules on every payment.</span>
       </div>
       <Link href="/payments" className="btn btn-secondary btn-full">
         <Wallet size={15} aria-hidden="true" />Make a payment
@@ -338,7 +321,6 @@ export function OverviewPage() {
   const [overview, setOverview] = useState<TreasuryOverview | null>(null);
   const [activity, setActivity] = useState<TreasuryActivity | null>(null);
   const [balance, setBalance] = useState<Directory["contract"]>(null);
-  const [selectedDetails, setSelectedDetails] = useState<AllocationDetails | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
 
@@ -362,16 +344,6 @@ export function OverviewPage() {
       });
     return () => controller.abort();
   }, [retry]);
-
-  useEffect(() => {
-    const first = overview?.allocations[0];
-    if (!first) return;
-    const controller = new AbortController();
-    apiGet<AllocationDetails>(`/api/v1/allocations/${first.id}`, controller.signal)
-      .then(setSelectedDetails)
-      .catch(() => setSelectedDetails(null));
-    return () => controller.abort();
-  }, [overview]);
 
   const totals = useMemo(() => {
     const allocations = overview?.allocations || [];
@@ -456,7 +428,7 @@ export function OverviewPage() {
                 )}
               </div>
             </section>
-            <PolicyPanel allocations={overview.allocations} details={selectedDetails} asset={overview.asset} />
+            <PolicyPanel />
           </div>
 
           <div className="overview-lower">
