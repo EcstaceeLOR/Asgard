@@ -58,7 +58,9 @@ export default function HomePage() {
       <main>
         <section className="lp-hero">
           <div>
-            <h1>Every payment. The right budget. The right approval.</h1>
+            <h1 className="lp-lines">
+              <span>Every payment.</span> <span>The right budget.</span> <span>The right approval.</span>
+            </h1>
             <p className="lp-lead">
               Asgard is for small teams that pay people in stablecoins. It works out which budget should cover
               each payment, holds the money so it cannot be promised twice, and pays on Stellar once your
