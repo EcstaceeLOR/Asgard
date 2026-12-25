@@ -1,21 +1,32 @@
 "use client";
 
-import { Check, FolderKanban, LockKeyhole, Plus } from "lucide-react";
+import { ArrowRightLeft, Check, ExternalLink, FolderKanban, LockKeyhole, Pencil, Plus, Trash2, UserPlus, Users } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import {
-  AllocationDetails, TreasuryOverview, allocationAvailable, apiGet, asBigInt, formatMoney, getErrorMessage, shortAddress, stellarExplorerUrl,
+  AllocationDetails, Directory, TreasuryOverview, allocationAvailable, apiGet, asBigInt, formatMoney, getErrorMessage, shortAddress, stellarExplorerUrl,
 } from "../../lib/api";
 import { shareUsed } from "../../lib/share";
+import { useWorkspace } from "../../lib/workspace";
 import { ErrorPanel, Header, LoadingPanel, StatusPill } from "../components";
 import { AppShell } from "../navigation";
 import { BackupAmount } from "./backup";
+import { ContractUpdate } from "./contract-update";
+import type { Done } from "./dialog";
+import { MoveMoneyForm, NewBudgetForm, PayeeForm, RemoveBudgetForm, RemovePayeeForm } from "./forms";
+
+type Payee = Directory["payees"][number];
+type OpenForm = { kind: "budget" | "move" | "remove-budget" } | { kind: "payee"; payee: Payee | null } | { kind: "remove-payee"; payee: Payee };
 
 export default function BudgetsPage() {
+  const { role } = useWorkspace();
   const [overview, setOverview] = useState<TreasuryOverview | null>(null);
+  const [directory, setDirectory] = useState<Directory | null>(null);
   const [details, setDetails] = useState<AllocationDetails | null>(null);
   const [detailsError, setDetailsError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [form, setForm] = useState<OpenForm | null>(null);
+  const [done, setDone] = useState<Done | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
   const reload = () => setRetry((value) => value + 1);
@@ -27,9 +38,11 @@ export default function BudgetsPage() {
       .then((data) => {
         setOverview(data);
         const wanted = new URLSearchParams(window.location.search).get("id");
-        setSelectedId((current) => current ?? data.allocations.find((item) => item.id === wanted)?.id ?? data.allocations[0]?.id ?? null);
+        setSelectedId((current) => data.allocations.find((item) => item.id === current)?.id ?? data.allocations.find((item) => item.id === wanted)?.id ?? data.allocations[0]?.id ?? null);
       })
       .catch((reason: unknown) => { if (!controller.signal.aborted) setError(getErrorMessage(reason, "Could not load your budgets")); });
+    // Budgets still show when the payee list cannot be loaded.
+    apiGet<Directory>("/api/v1/directory", controller.signal).then(setDirectory).catch(() => undefined);
     return () => controller.abort();
   }, [retry]);
 
@@ -43,7 +56,7 @@ export default function BudgetsPage() {
     return () => controller.abort();
   }, [selectedId, retry]);
 
-  const header = <Header eyebrow="Asgard / Budgets" title="Budgets" subtitle="See your budgets, how much is left, and who can be paid." />;
+  const header = <Header eyebrow="Asgard / Budgets" title="Budgets" subtitle="Split your money, see what is left, and choose who can be paid." />;
   if (error) return <AppShell>{header}<ErrorPanel message={error} onRetry={reload} /></AppShell>;
   if (!overview) return <AppShell>{header}<LoadingPanel label="Loading budgets…" /></AppShell>;
 
@@ -51,10 +64,29 @@ export default function BudgetsPage() {
   const money = (value: string | bigint) => formatMoney(value, asset.decimals, asset.code);
   const total = allocations.reduce((sum, item) => sum + asBigInt(item.limitAmount), 0n);
   const selected = allocations.find((item) => item.id === selectedId);
+  const isManager = role === "admin";
+  const canEdit = isManager && directory?.contract?.updateWaiting === false;
+
+  function finish(result: Done) {
+    setForm(null);
+    setDone(result);
+    reload();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
 
   return (
     <AppShell>
       {header}
+      {done && (
+        <div className="success-banner" role="status">
+          <Check size={17} aria-hidden="true" /><span>{done.message}</span>
+          <a className="hash-link" href={stellarExplorerUrl(overview.treasury.network, "tx", done.transactionHash)} target="_blank" rel="noreferrer">
+            See it on Stellar <ExternalLink size={13} aria-hidden="true" />
+          </a>
+        </div>
+      )}
+      {isManager && directory?.contract?.updateWaiting && <ContractUpdate onDone={finish} />}
+
       <div className="allocation-layout">
         <section className="panel panel-pad">
           <div className="panel-heading">
@@ -62,7 +94,19 @@ export default function BudgetsPage() {
               <h2>Your budgets ({allocations.length})</h2>
               <p>{money(total)} in total</p>
             </div>
-            <Link href="/payments" className="btn btn-secondary btn-small"><Plus size={15} aria-hidden="true" />Make a payment</Link>
+            {!canEdit && <Link href="/payments" className="btn btn-secondary btn-small"><Plus size={15} aria-hidden="true" />Make a payment</Link>}
+            {canEdit && (
+              <div className="toolbar-actions">
+                {allocations.length > 1 && (
+                  <button type="button" className="btn btn-secondary btn-small" onClick={() => setForm({ kind: "move" })}>
+                    <ArrowRightLeft size={15} aria-hidden="true" />Move money
+                  </button>
+                )}
+                <button type="button" className="btn btn-primary btn-small" onClick={() => setForm({ kind: "budget" })}>
+                  <Plus size={15} aria-hidden="true" />New budget
+                </button>
+              </div>
+            )}
           </div>
           <div className="budget-cards">
             {allocations.map((item) => {
@@ -116,28 +160,73 @@ export default function BudgetsPage() {
                 </div>
               </div>
               <div className="detail-section">
-                <h3>People you can pay ({details.recipients.length})</h3>
-                <ul className="payee-list">
-                  {details.recipients.map((item) => (
-                    <li key={item.id}>
-                      <span className="payee-initial" aria-hidden="true">{item.displayName.charAt(0).toUpperCase()}</span>
-                      <span className="payee-name">
-                        <strong>{item.displayName}</strong>
-                        <a href={stellarExplorerUrl(overview.treasury.network, "account", item.stellarAddress)} target="_blank" rel="noreferrer" title={item.stellarAddress}>
-                          {shortAddress(item.stellarAddress, 6, 6)}
-                        </a>
-                      </span>
-                      <StatusPill status={item.approved ? "Approved" : "Not approved"} />
-                    </li>
-                  ))}
-                </ul>
-                {details.recipients.length === 0 && <div className="empty-state compact">No people added yet.</div>}
+                <h3>Who it can pay</h3>
+                <div className="tag-list">
+                  {details.recipients.length ? details.recipients.map((item) => <span className="tag" key={item.id}>{item.displayName}</span>) : <span className="responsive-note">Nobody yet.</span>}
+                </div>
               </div>
+              {canEdit && (
+                <div className="budget-remove">
+                  <button type="button" className="btn btn-danger btn-small" onClick={() => setForm({ kind: "remove-budget" })}>
+                    <Trash2 size={14} aria-hidden="true" />Remove budget
+                  </button>
+                </div>
+              )}
             </>
           ) : !detailsError && <div className="empty-state">Choose a budget to see its rules.</div>}
         </section>
       </div>
 
+      {directory && (
+        <section className="panel panel-pad payees">
+          <div className="panel-heading">
+            <div>
+              <h2>People you can pay ({directory.payees.length})</h2>
+              <p>Asgard refuses payments to anyone who is not on this list.</p>
+            </div>
+            {canEdit && (
+              <button type="button" className="btn btn-primary btn-small" onClick={() => setForm({ kind: "payee", payee: null })}>
+                <UserPlus size={15} aria-hidden="true" />Add payee
+              </button>
+            )}
+          </div>
+          {directory.payees.length ? (
+            <ul className="payee-list">
+              {directory.payees.map((payee) => (
+                <li key={payee.id}>
+                  <span className="payee-initial" aria-hidden="true">{payee.displayName.charAt(0).toUpperCase()}</span>
+                  <span className="payee-name">
+                    <strong>{payee.displayName}</strong>
+                    <a href={stellarExplorerUrl(overview.treasury.network, "account", payee.stellarAddress)} target="_blank" rel="noreferrer" title={payee.stellarAddress}>
+                      {shortAddress(payee.stellarAddress, 6, 6)}
+                    </a>
+                  </span>
+                  <span className="tag-list">
+                    {payee.allocationIds.length === 0 && <span className="responsive-note">No budget can pay them</span>}
+                    {payee.allocationIds.map((id) => <span className="tag" key={id}>{allocations.find((item) => item.id === id)?.name ?? "Budget"}</span>)}
+                  </span>
+                  {canEdit && (
+                    <span className="payee-actions">
+                      <button type="button" className="btn btn-secondary btn-small" onClick={() => setForm({ kind: "payee", payee })} aria-label={`Edit ${payee.displayName}`}>
+                        <Pencil size={14} aria-hidden="true" /><span>Edit</span>
+                      </button>
+                      <button type="button" className="btn btn-danger btn-small" onClick={() => setForm({ kind: "remove-payee", payee })} aria-label={`Remove ${payee.displayName}`}>
+                        <Trash2 size={14} aria-hidden="true" /><span>Remove</span>
+                      </button>
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          ) : <div className="empty-state"><Users size={24} aria-hidden="true" /><strong>No payees yet</strong><p>Add the first person or company you want to pay.</p></div>}
+        </section>
+      )}
+
+      {form?.kind === "budget" && directory && <NewBudgetForm overview={overview} directory={directory} onClose={() => setForm(null)} onDone={finish} />}
+      {form?.kind === "move" && selected && <MoveMoneyForm overview={overview} from={selected} onClose={() => setForm(null)} onDone={finish} />}
+      {form?.kind === "remove-budget" && selected && <RemoveBudgetForm overview={overview} budget={selected} onClose={() => setForm(null)} onDone={finish} />}
+      {form?.kind === "remove-payee" && <RemovePayeeForm payee={form.payee} onClose={() => setForm(null)} onDone={finish} />}
+      {form?.kind === "payee" && <PayeeForm overview={overview} payee={form.payee} onClose={() => setForm(null)} onDone={finish} />}
     </AppShell>
   );
 }

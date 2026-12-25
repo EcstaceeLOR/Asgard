@@ -16,6 +16,8 @@ const envSchema = z.object({
   STELLAR_HORIZON_URL: z.string().url(),
   SOROBAN_RPC_URL: z.string().url(),
   SOROBAN_CONTRACT_ID: sorobanContractId,
+  /** SHA-256 of newer contract code already uploaded to Stellar. The manager is then asked to sign the update. */
+  SOROBAN_WASM_HASH: z.string().regex(/^[0-9a-f]{64}$/).optional().or(z.literal("")),
   STELLAR_SIGNER_SECRET: stellarSecret.optional().or(z.literal("")),
   /** Public key of the financial manager, the organization's only admin. */
   ASGARD_ADMIN_WALLET: stellarPublicKey.optional().or(z.literal("")),
@@ -47,6 +49,7 @@ export interface AppConfig {
   stellarHorizonUrl: string;
   sorobanRpcUrl: string;
   sorobanContractId: string;
+  sorobanWasmHash: string | null;
   stellarSignerSecret: string | undefined;
   webOrigin: string | undefined;
   adminWallet: string | undefined;
@@ -84,6 +87,7 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
     stellarHorizonUrl: parsed.data.STELLAR_HORIZON_URL,
     sorobanRpcUrl: parsed.data.SOROBAN_RPC_URL,
     sorobanContractId: parsed.data.SOROBAN_CONTRACT_ID,
+    sorobanWasmHash: parsed.data.SOROBAN_WASM_HASH || null,
     stellarSignerSecret: parsed.data.STELLAR_SIGNER_SECRET || undefined,
     webOrigin: parsed.data.ASGARD_WEB_ORIGIN || undefined,
     adminWallet: parsed.data.ASGARD_ADMIN_WALLET || undefined,

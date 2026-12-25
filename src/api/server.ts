@@ -110,6 +110,20 @@ function parseExpiresAt(body: Record<string, unknown>): Date | null {
   return date;
 }
 
+function shortText(body: Record<string, unknown>, key: string, longest: number): string {
+  const value = requiredString(body, key).trim();
+  if (!value || value.length > longest) throw new ApiError(400, "INVALID_INPUT", `${key} must be 1 to ${longest} characters`);
+  return value;
+}
+
+function stringList(body: Record<string, unknown>, key: string, most: number, pattern?: RegExp): string[] {
+  const value = body[key];
+  if (!Array.isArray(value) || value.length > most || !value.every((item): item is string => typeof item === "string" && (!pattern || pattern.test(item)))) {
+    throw new ApiError(400, "INVALID_INPUT", `${key} must be a list of at most ${most} items`);
+  }
+  return [...new Set(value)];
+}
+
 function parseManagerAction(body: Record<string, unknown>): ManagerAction {
   if (body.type === "approve_payment") return { type: body.type, paymentRequestId: requiredUuid(body, "paymentRequestId") };
   if (body.type === "revoke_mandate") return { type: body.type, allocationId: requiredUuid(body, "allocationId") };
@@ -127,7 +141,31 @@ function parseManagerAction(body: Record<string, unknown>): ManagerAction {
     if (reason.length > 300) throw new ApiError(400, "INVALID_INPUT", "Keep the reason under 300 characters");
     return { type: body.type, allocationId: requiredUuid(body, "allocationId"), amount: parseAmount(body), reason };
   }
-  throw new ApiError(400, "INVALID_INPUT", "type must be approve_payment, grant_mandate, revoke_mandate or set_backup_amount");
+  if (body.type === "upgrade_contract") return { type: body.type };
+  if (body.type === "move_money") {
+    return {
+      type: body.type, fromAllocationId: requiredUuid(body, "fromAllocationId"), toAllocationId: requiredUuid(body, "toAllocationId"),
+      amount: parseAmount(body), reason: shortText(body, "reason", 300),
+    };
+  }
+  if (body.type === "remove_budget") {
+    return { type: body.type, allocationId: requiredUuid(body, "allocationId"), toAllocationId: nullableUuid(body, "toAllocationId") };
+  }
+  if (body.type === "set_payee") {
+    return {
+      type: body.type, name: shortText(body, "name", 60), address: requiredString(body, "address").trim(),
+      allocationIds: stringList(body, "allocationIds", 20, UUID_PATTERN),
+    };
+  }
+  if (body.type === "create_budget") {
+    return {
+      type: body.type, name: shortText(body, "name", 60), description: body.description ? shortText(body, "description", 160) : null,
+      amount: parseAmount(body), backupAmount: parseAmount(body, "backupAmount"), maxPayment: parseAmount(body, "maxPayment"),
+      categoryKeys: stringList(body, "categoryKeys", 10), recipientIds: stringList(body, "recipientIds", 20, UUID_PATTERN),
+      fromAllocationId: nullableUuid(body, "fromAllocationId"),
+    };
+  }
+  throw new ApiError(400, "INVALID_INPUT", "type is not an action the manager can sign");
 }
 
 function verifyWalletSignature(walletAddress: string, message: string, signature: string): boolean {
@@ -260,6 +298,16 @@ export function createApiServer(dependencies: ApiServerDependencies): Server {
       if (request.method === "GET" && requestUrl.pathname === "/api/v1/audit") {
         const audit = await dependencies.workflowService.listAudit(actorId(request));
         sendJson(response, 200, successResponse(audit, requestId), requestId);
+        return;
+      }
+
+      if (request.method === "GET" && requestUrl.pathname === "/api/v1/directory") {
+        const [directory, contract] = await Promise.all([
+          dependencies.treasuryRepository.getDirectory(),
+          // Payees and spending types still show when Stellar cannot be reached.
+          dependencies.managerActionService.contractState().catch(() => null),
+        ]);
+        sendJson(response, 200, successResponse({ ...directory, contract }, requestId), requestId);
         return;
       }
 

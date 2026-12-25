@@ -29,6 +29,7 @@ const sorobanAdapter = createSorobanAdapter(
   config.sorobanContractId,
   config.stellarSignerSecret,
   config.stellarNetwork,
+  config.sorobanWasmHash,
 );
 const paymentRequestService = new PaymentRequestService(pool, sorobanAdapter);
 const settlementService = new SettlementService(pool, sorobanAdapter);
