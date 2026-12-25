@@ -1,18 +1,23 @@
 import { createHash } from "node:crypto";
 import {
+  Account,
   Contract,
   Keypair,
   Networks,
   TransactionBuilder,
   nativeToScVal,
+  scValToNative,
 } from "@stellar/stellar-sdk";
 import { Api, BasicSleepStrategy, Server as RpcServer } from "@stellar/stellar-sdk/rpc";
 import type { StellarNetwork } from "../domain/types.js";
 import {
   StellarExecutionError,
+  type ManagerCall,
+  type OnChainMandate,
   type SorobanReservationInput,
   type SorobanSettlementAdapter,
   type StellarTransactionEvidence,
+  type WalletTransaction,
 } from "./types.js";
 
 const networkPassphrase = (network: StellarNetwork): string => (
@@ -39,6 +44,7 @@ export class SorobanContractAdapter implements SorobanSettlementAdapter {
   private readonly networkPassphrase: string;
   private readonly explorerBaseUrl: string;
   private queue: Promise<unknown> = Promise.resolve();
+  private knownManager: string | null = null;
 
   constructor(
     private readonly rpc: RpcServer,
@@ -104,6 +110,116 @@ export class SorobanContractAdapter implements SorobanSettlementAdapter {
     ]);
   }
 
+  agentPay(requestId: Uint8Array, settlementRef: Uint8Array): Promise<StellarTransactionEvidence> {
+    return this.invoke("agent_pay", [
+      nativeToScVal(this.signer.publicKey(), { type: "address" }),
+      nativeToScVal(requestId, { type: "bytes" }),
+      nativeToScVal(settlementRef, { type: "bytes" }),
+    ]);
+  }
+
+  /** Remembered once found: the server's key cannot change it. */
+  async manager(): Promise<string | null> {
+    if (this.knownManager === null) {
+      const value = await this.read("manager", [], /non-existent contract function|MissingValue/i);
+      this.knownManager = typeof value === "string" ? value : null;
+    }
+    return this.knownManager;
+  }
+
+  async reservationStatus(requestId: Uint8Array): Promise<string | null> {
+    const value = await this.read("get_reservation", [nativeToScVal(requestId, { type: "bytes" })], /Error\(Contract, #15\)/) as
+      { status?: unknown } | null;
+    const status = value?.status;
+    return Array.isArray(status) ? String(status[0]) : typeof status === "string" ? status : null;
+  }
+
+  async mandate(allocationId: number): Promise<OnChainMandate | null> {
+    const value = await this.read("get_mandate", [nativeToScVal(allocationId, { type: "u32" })]) as
+      { agent: string; max_payment: bigint; total_limit: bigint; spent: bigint; expires_at: bigint } | null | undefined;
+    return value
+      ? { agent: value.agent, maxPayment: value.max_payment, totalLimit: value.total_limit, spent: value.spent, expiresAt: value.expires_at }
+      : null;
+  }
+
+  async prepareForWallet(wallet: string, call: ManagerCall): Promise<WalletTransaction> {
+    const manager = nativeToScVal(wallet, { type: "address" });
+    const args = call.method === "approve"
+      ? [manager, nativeToScVal(call.requestId, { type: "bytes" })]
+      : call.method === "revoke_mandate"
+        ? [manager, nativeToScVal(call.allocationId, { type: "u32" })]
+        : [
+          manager,
+          nativeToScVal(call.allocationId, { type: "u32" }),
+          nativeToScVal(call.agent, { type: "address" }),
+          nativeToScVal(call.maxPayment, { type: "i128" }),
+          nativeToScVal(call.totalLimit, { type: "i128" }),
+          nativeToScVal(call.expiresAt, { type: "u64" }),
+        ];
+    try {
+      const account = await this.walletAccount(wallet);
+      const raw = new TransactionBuilder(account, { fee: "1000000", networkPassphrase: this.networkPassphrase })
+        .addOperation(this.contract.call(call.method, ...args))
+        .setTimeout(300)
+        .build();
+      const prepared = await this.rpc.prepareTransaction(raw);
+      return {
+        transactionXdr: prepared.toXDR(),
+        transactionHash: Buffer.from(prepared.hash()).toString("hex"),
+        networkPassphrase: this.networkPassphrase,
+      };
+    } catch (error) {
+      if (error instanceof StellarExecutionError) throw error;
+      throw new StellarExecutionError(
+        `Soroban ${call.method} could not be prepared: ${error instanceof Error ? error.message : String(error)}`,
+        "SOROBAN_NETWORK_ERROR",
+        true,
+      );
+    }
+  }
+
+  async submitSigned(signedXdr: string, expectedHash: string): Promise<StellarTransactionEvidence> {
+    let transaction: ReturnType<typeof TransactionBuilder.fromXDR>;
+    try {
+      transaction = TransactionBuilder.fromXDR(signedXdr, this.networkPassphrase);
+    } catch {
+      throw new StellarExecutionError("The wallet returned an unreadable transaction", "INVALID_SIGNED_TRANSACTION", false);
+    }
+    if (Buffer.from(transaction.hash()).toString("hex") !== expectedHash || transaction.signatures.length === 0) {
+      throw new StellarExecutionError("The wallet did not sign the transaction Asgard prepared", "INVALID_SIGNED_TRANSACTION", false);
+    }
+    return this.send("wallet approval", transaction, expectedHash);
+  }
+
+  /** On Testnet a wallet that has never been funded is given free test XLM for the network fee. */
+  private async walletAccount(wallet: string) {
+    try {
+      return await this.rpc.getAccount(wallet);
+    } catch (error) {
+      if (this.networkPassphrase !== Networks.TESTNET || !/not found/i.test(error instanceof Error ? error.message : "")) throw error;
+      const funded = await fetch(`https://friendbot.stellar.org?addr=${wallet}`, { signal: AbortSignal.timeout(20_000) });
+      if (!funded.ok) {
+        throw new StellarExecutionError("Your wallet needs some test XLM for the network fee. Fund it on Testnet and try again.", "WALLET_NOT_FUNDED", false);
+      }
+      return this.rpc.getAccount(wallet);
+    }
+  }
+
+  /** Reads contract state by simulation. Errors matching `missing` mean the value does not exist. */
+  private async read(method: string, args: ReturnType<typeof nativeToScVal>[], missing?: RegExp): Promise<unknown> {
+    const source = new Account(this.signer.publicKey(), "0");
+    const transaction = new TransactionBuilder(source, { fee: "100", networkPassphrase: this.networkPassphrase })
+      .addOperation(this.contract.call(method, ...args))
+      .setTimeout(30)
+      .build();
+    const result = await this.rpc.simulateTransaction(transaction);
+    if (Api.isSimulationError(result)) {
+      if (missing?.test(result.error)) return null;
+      throw new StellarExecutionError(`Soroban ${method} could not be read: ${result.error}`, "SOROBAN_NETWORK_ERROR", true);
+    }
+    return result.result ? scValToNative(result.result.retval) : null;
+  }
+
   /** One signer means one sequence number, so transactions are sent strictly in turn. */
   private invoke(method: string, args: ReturnType<typeof nativeToScVal>[]): Promise<StellarTransactionEvidence> {
     const run = this.queue.then(() => this.submit(method, args));
@@ -123,8 +239,24 @@ export class SorobanContractAdapter implements SorobanSettlementAdapter {
         .build();
       const prepared = await this.rpc.prepareTransaction(raw);
       prepared.sign(this.signer);
-      const transactionHash = Buffer.from(prepared.hash()).toString("hex");
-      const submitted = await this.rpc.sendTransaction(prepared);
+      return await this.send(method, prepared, Buffer.from(prepared.hash()).toString("hex"));
+    } catch (error) {
+      if (error instanceof StellarExecutionError) throw error;
+      throw new StellarExecutionError(
+        `Soroban ${method} execution could not be completed: ${error instanceof Error ? error.message : String(error)}`,
+        "SOROBAN_NETWORK_ERROR",
+        true,
+      );
+    }
+  }
+
+  private async send(
+    method: string,
+    transaction: Parameters<RpcServer["sendTransaction"]>[0],
+    transactionHash: string,
+  ): Promise<StellarTransactionEvidence> {
+    try {
+      const submitted = await this.rpc.sendTransaction(transaction);
       if (submitted.status === "ERROR") {
         throw new StellarExecutionError(
           `Soroban ${method} submission failed`,

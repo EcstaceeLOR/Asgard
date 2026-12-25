@@ -9,6 +9,9 @@ import type { TreasuryRepository } from "../db/repositories/treasury.js";
 import type { PaymentRequestService } from "../services/payment-requests.js";
 import type { SettlementService } from "../services/settlement.js";
 import type { WorkflowService } from "../services/workflows.js";
+import type { AgentService } from "../services/agent.js";
+import type { ManagerAction, ManagerActionService } from "../services/manager-actions.js";
+import { StellarExecutionError } from "../stellar/types.js";
 
 function sendJson(response: ServerResponse, statusCode: number, body: unknown, requestId: string): void {
   const payload = JSON.stringify(body, (_key, value: unknown) => (
@@ -27,6 +30,8 @@ export interface ApiServerDependencies {
   paymentRequestService: PaymentRequestService;
   settlementService: SettlementService;
   workflowService: WorkflowService;
+  agentService: AgentService;
+  managerActionService: ManagerActionService;
   auth: AuthOptions;
   webOrigin?: string;
   healthCheck?: () => Promise<Record<string, string>>;
@@ -84,15 +89,15 @@ function nullableUuid(body: Record<string, unknown>, key: string): string | null
   return value;
 }
 
-function parseAmount(body: Record<string, unknown>): bigint {
-  const value = body.amount;
+function parseAmount(body: Record<string, unknown>, key = "amount"): bigint {
+  const value = body[key];
   if (typeof value !== "string" || !/^\d+$/.test(value)) {
-    throw new ApiError(400, "INVALID_INPUT", "amount must be a base-unit integer string");
+    throw new ApiError(400, "INVALID_INPUT", `${key} must be a base-unit integer string`);
   }
   try {
     return BigInt(value);
   } catch {
-    throw new ApiError(400, "INVALID_INPUT", "amount is not a valid integer");
+    throw new ApiError(400, "INVALID_INPUT", `${key} is not a valid integer`);
   }
 }
 
@@ -103,6 +108,21 @@ function parseExpiresAt(body: Record<string, unknown>): Date | null {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) throw new ApiError(400, "INVALID_INPUT", "expiresAt must be an ISO timestamp");
   return date;
+}
+
+function parseManagerAction(body: Record<string, unknown>): ManagerAction {
+  if (body.type === "approve_payment") return { type: body.type, paymentRequestId: requiredUuid(body, "paymentRequestId") };
+  if (body.type === "revoke_mandate") return { type: body.type, allocationId: requiredUuid(body, "allocationId") };
+  if (body.type === "grant_mandate") {
+    const expiresAt = parseExpiresAt(body);
+    if (!expiresAt) throw new ApiError(400, "INVALID_INPUT", "expiresAt is required");
+    if (body.scope !== "manager" && body.scope !== "members") throw new ApiError(400, "INVALID_INPUT", "scope must be manager or members");
+    return {
+      type: body.type, allocationId: requiredUuid(body, "allocationId"), scope: body.scope, expiresAt,
+      maxPayment: parseAmount(body, "maxPayment"), totalLimit: parseAmount(body, "totalLimit"),
+    };
+  }
+  throw new ApiError(400, "INVALID_INPUT", "type must be approve_payment, grant_mandate or revoke_mandate");
 }
 
 function verifyWalletSignature(walletAddress: string, message: string, signature: string): boolean {
@@ -246,6 +266,38 @@ export function createApiServer(dependencies: ApiServerDependencies): Server {
         return;
       }
 
+      if (request.method === "GET" && requestUrl.pathname === "/api/v1/agent") {
+        sendJson(response, 200, successResponse(await dependencies.agentService.status(), requestId), requestId);
+        return;
+      }
+
+      if (request.method === "POST" && requestUrl.pathname === "/api/v1/agent/instructions") {
+        const actor = actorId(request);
+        const body = await readJsonBody(request);
+        if (!Array.isArray(body.messages) || !body.messages.every((item): item is string => typeof item === "string" && item.trim() !== "")) {
+          throw new ApiError(400, "INVALID_INPUT", "messages must be a list of non-empty strings");
+        }
+        const reply = await dependencies.agentService.instruct(actor, requiredUuid(body, "instructionId"), body.messages);
+        sendJson(response, 200, successResponse(reply, requestId), requestId);
+        return;
+      }
+
+      if (request.method === "POST" && requestUrl.pathname === "/api/v1/wallet-actions") {
+        const actor = actorId(request);
+        const prepared = await dependencies.managerActionService.prepare(actor, parseManagerAction(await readJsonBody(request)));
+        sendJson(response, 201, successResponse(prepared, requestId), requestId);
+        return;
+      }
+
+      const walletActionId = requestUrl.pathname.match(/^\/api\/v1\/wallet-actions\/([0-9a-f-]{36})$/i)?.[1];
+      if (request.method === "POST" && walletActionId) {
+        const actor = actorId(request);
+        const signedXdr = requiredString(await readJsonBody(request), "signedTransactionXdr");
+        const result = await dependencies.managerActionService.submit(actor, walletActionId, signedXdr);
+        sendJson(response, 200, successResponse(result, requestId), requestId);
+        return;
+      }
+
       if (request.method === "POST" && requestUrl.pathname === "/api/v1/payment-requests") {
         const body = await readJsonBody(request);
         const result = await dependencies.paymentRequestService.create(actorId(request), {
@@ -321,7 +373,8 @@ export function createApiServer(dependencies: ApiServerDependencies): Server {
       }
 
       sendJson(response, 404, failureResponse(requestId, "NOT_FOUND", "The requested route does not exist"), requestId);
-    } catch (error) {
+    } catch (reason) {
+      const error = reason instanceof StellarExecutionError ? new ApiError(502, reason.code, reason.message) : reason;
       const statusCode = isApiError(error) ? error.statusCode : 500;
       const code = isApiError(error) ? error.code : "INTERNAL_ERROR";
       const message = isApiError(error) ? error.message : "An unexpected error occurred";

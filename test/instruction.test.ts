@@ -1,0 +1,81 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { checkModelReading, readInstruction, type Directory, type InstructionReading, type ModelPayment } from "../src/domain/instruction.js";
+import { InstructionReader } from "../src/services/ai-reader.js";
+
+const directory: Directory = {
+  assetCode: "USDC",
+  assetDecimals: 7,
+  recipients: [{ id: "dev", name: "Dev Freelance" }, { id: "pixel", name: "Pixel Hub" }, { id: "cloud", name: "Cloud Stack" }],
+  categories: [
+    { key: "development", name: "Development" }, { key: "design", name: "Design & Product" },
+    { key: "operations", name: "Project Operations" }, { key: "payroll", name: "Payroll & Benefits" },
+  ],
+  budgets: [{ id: "alpha", name: "Project Alpha" }, { id: "beta", name: "Project Beta" }, { id: "payroll", name: "Payroll Reserve" }],
+};
+const unit = 10_000_000n;
+
+const show = (value: unknown) => JSON.stringify(value, (_key, item: unknown) => typeof item === "bigint" ? item.toString() : item);
+
+function payments(reading: InstructionReading) {
+  assert.equal(reading.kind, "payments", show(reading));
+  return reading.kind === "payments" ? reading.payments : [];
+}
+function question(reading: InstructionReading): string {
+  assert.equal(reading.kind, "question", show(reading));
+  return reading.kind === "question" ? reading.question : "";
+}
+
+test("a complete instruction becomes one payment", () => {
+  const [payment, ...rest] = payments(readInstruction(["Pay Dev Freelance 1,250.50 USDC for the Alpha website"], directory));
+  assert.equal(rest.length, 0);
+  assert.equal(payment?.recipientId, "dev");
+  assert.equal(payment?.amount, 12_505_000_000n);
+  assert.equal(payment?.categoryKey, "development");
+  assert.equal(payment?.budgetId, "alpha");
+  assert.match(payment?.purpose ?? "", /Project Alpha/);
+});
+
+test("several payments in one instruction are kept apart", () => {
+  const result = payments(readInstruction(["Pay Dev Freelance 5 USDC for the website and Pixel Hub $3 for logo design, and Cloud Stack 2 USDC for hosting"], directory));
+  assert.deepEqual(result.map((item) => [item.recipientId, item.amount / unit, item.categoryKey, item.budgetId]), [
+    ["dev", 5n, "development", null], ["pixel", 3n, "design", null], ["cloud", 2n, "operations", null],
+  ]);
+});
+
+test("missing or doubtful details become a question, and an answer completes the payment", () => {
+  assert.match(question(readInstruction(["Pay 5 USDC for the website"], directory)), /Who should I pay/);
+  assert.match(question(readInstruction(["Pay Dev Freelance for the website"], directory)), /How much/);
+  assert.match(question(readInstruction(["Pay Dev Freelance 5 USDC"], directory)), /What kind of expense/);
+  assert.match(question(readInstruction(["Pay Dev Freelance 5 USDC or 6 USDC for code"], directory)), /more than one amount/);
+  assert.match(question(readInstruction(["Pay Dev Freelance 5 USDC for the Project Gamma website"], directory)), /Project Gamma/);
+  assert.match(question(readInstruction(["Pay Dev Freelance 5 euros for code"], directory)), /in USDC/);
+  assert.match(question(readInstruction(["Do not pay Dev Freelance 5 USDC for code"], directory)), /no conditions/);
+  assert.match(question(readInstruction(["Pay Dev Freelance -5 USDC for code"], directory)), /more than zero/);
+  const [answered] = payments(readInstruction(["Pay Dev Freelance for the Beta website", "7"], directory));
+  assert.deepEqual([answered?.amount, answered?.budgetId], [7n * unit, "beta"]);
+});
+
+test("an AI reading is refused where the person's words do not support it", () => {
+  const good: ModelPayment = { recipient: "Dev Freelance", amount: "5", category: "development", budget: null, text: null };
+  const message = ["Send Dev Freelance 5 USDC for finishing the landing page"];
+  assert.equal(payments(checkModelReading(message, [good], directory))[0]?.amount, 5n * unit);
+  assert.match(question(checkModelReading(message, [{ ...good, amount: "500" }], directory)), /How much/);
+  assert.match(question(checkModelReading(message, [{ ...good, recipient: "Pixel Hub" }], directory)), /Who should I pay/);
+  assert.match(question(checkModelReading(message, [{ ...good, category: "gifts" }], directory)), /What kind/);
+  assert.equal(payments(checkModelReading(message, [{ ...good, budget: "Project Beta" }], directory))[0]?.budgetId, null);
+  assert.match(question(checkModelReading(["Pay Dev Freelance and Pixel Hub 10 USDC for work"],
+    [{ ...good, amount: "10" }, { ...good, recipient: "Pixel Hub", amount: "5" }], directory)), /own amount/);
+});
+
+test("the reader falls back to built-in rules when the AI provider fails", async () => {
+  const provider = { baseUrl: "https://ai.example/v1", apiKey: "k", model: "m" };
+  const message = ["Pay Dev Freelance 5 USDC for the website"];
+  const broken = await new InstructionReader(provider, async () => new Response("nope", { status: 500 })).read(message, directory);
+  assert.equal(broken.reader, "built_in");
+  assert.equal(broken.reading.kind, "payments");
+  const content = JSON.stringify({ payments: [{ recipient: "Dev Freelance", amount: 5, category: "development" }] });
+  const working = await new InstructionReader(provider, async () => Response.json({ choices: [{ message: { content } }] })).read(message, directory);
+  assert.equal(working.reader, "model");
+  assert.equal(payments(working.reading)[0]?.amount, 5n * unit);
+});

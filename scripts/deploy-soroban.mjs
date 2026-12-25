@@ -25,11 +25,12 @@ const config = {
   assetIssuer: required("TREASURY_ASSET_ISSUER"),
   assetDecimals: Number(optional("TREASURY_ASSET_DECIMALS", "7")),
   databaseUrl: required("DATABASE_URL"),
-  wasmPath: resolve(process.env.SOROBAN_WASM_PATH || "target/wasm32v1-none/release/asgard_treasury.wasm"),
+  wasmPath: resolve(process.env.SOROBAN_WASM_PATH || "contracts/treasury/asgard_treasury.wasm"),
   organizationId: optional("ASGARD_ORGANIZATION_ID", "00000000-0000-4000-8000-000000000001"),
   treasuryId: optional("ASGARD_TREASURY_ID", "00000000-0000-4000-8000-000000000002"),
   assetId: optional("ASGARD_ASSET_ID", "00000000-0000-4000-8000-000000000003"),
   depositAmount: process.env.TREASURY_DEPOSIT_AMOUNT?.trim() || "0",
+  managerWallet: process.env.ASGARD_ADMIN_WALLET?.trim() || null,
 };
 
 if (config.network !== "testnet" && process.env.ALLOW_PUBLIC_DEPLOYMENT !== "1") {
@@ -163,7 +164,7 @@ async function configureContract(contractId, pool) {
     ) p ON true
     JOIN treasury_accounts t ON t.id = a.treasury_id
     WHERE t.organization_id = $1 AND a.status = 'active'
-    ORDER BY a.created_at ASC
+    ORDER BY a.created_at ASC, a.allocation_key ASC
   `, [config.organizationId]);
   if (allocationRows.rowCount === 0) throw new Error("No active allocations found; run npm run db:seed first");
 
@@ -217,6 +218,10 @@ async function configureContract(contractId, pool) {
       allowed: true,
     }));
   }
+  if (config.managerWallet) {
+    // From here on only this wallet can approve payments or set the agent's spending limits.
+    approvals.push(await invoke(client, "set_manager", { caller: admin, manager: config.managerWallet }));
+  }
   let deposit = null;
   if (config.depositAmount !== "0") {
     deposit = await invoke(client, "deposit", {
@@ -259,6 +264,7 @@ async function main() {
       configurationTransactions: configured.transactionCount,
       depositTransaction: configured.deposit?.transactionHash || null,
       signerPublicKey: signer.publicKey(),
+      managerWallet: config.managerWallet,
       nextStep: "Set SOROBAN_CONTRACT_ID to this contract ID before starting the API.",
     }, null, 2));
   } finally {

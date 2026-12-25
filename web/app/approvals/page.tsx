@@ -4,6 +4,7 @@ import { Check, CircleAlert, ExternalLink, Loader2, ShieldCheck, X } from "lucid
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import {
+  AgentStatus,
   ApprovalQueueItem,
   apiGet,
   apiPost,
@@ -22,7 +23,8 @@ type PolicyResult = {
 const newKey = () => `approval-ui-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
 export default function ApprovalsPage() {
-  const { actorId, hydrated } = useWorkspace();
+  const { actorId, hydrated, signManagerAction } = useWorkspace();
+  const [walletSigning, setWalletSigning] = useState(false);
   const [items, setItems] = useState<ApprovalQueueItem[] | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -35,7 +37,8 @@ export default function ApprovalsPage() {
 
   async function load() {
     try {
-      const data = await apiGet<ApprovalQueueItem[]>("/api/v1/approvals");
+      const [data, agent] = await Promise.all([apiGet<ApprovalQueueItem[]>("/api/v1/approvals"), apiGet<AgentStatus>("/api/v1/agent")]);
+      setWalletSigning(agent.walletSigning);
       setItems(Array.isArray(data) ? data : []);
       setLoadError(null);
     } catch (reason) {
@@ -69,6 +72,13 @@ export default function ApprovalsPage() {
     setError(null);
     setMessage(null);
     try {
+      if (decision === "approved" && walletSigning) {
+        const { settlement } = await signManagerAction({ type: "approve_payment", paymentRequestId: selected.id });
+        await load();
+        if (settlement?.status === "failed") setError(settlement.failureMessage || "You approved the payment, but it could not be sent.");
+        else setMessage(settlement?.status === "confirmed" ? "Approved and paid on Stellar." : "Approved and sent. Stellar has not confirmed it yet.");
+        return;
+      }
       await apiPost(`/api/v1/payment-requests/${selected.id}/approval`, {
         idempotencyKey: newKey(),
         decision,
@@ -241,7 +251,7 @@ export default function ApprovalsPage() {
                       <div className="action-row">
                         <button type="button" className="btn btn-primary" onClick={() => void decide("approved")} disabled={busy !== null}>
                           {busy === "approved" ? <Loader2 size={15} className="spin" aria-hidden="true" /> : <Check size={16} aria-hidden="true" />}
-                          Yes, approve payment
+                          {walletSigning ? "Approve and pay with my wallet" : "Yes, approve payment"}
                         </button>
                         <button type="button" className="btn btn-secondary" onClick={() => setRejecting(true)} disabled={busy !== null}>
                           <X size={16} aria-hidden="true" />No, say no

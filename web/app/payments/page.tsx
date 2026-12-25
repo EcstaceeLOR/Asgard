@@ -20,7 +20,7 @@ interface PaymentResult {
   evaluation: {
     outcome: string;
     policyVersion: number | null;
-    checks: Array<{ key: string; passed: boolean; message: string }>;
+    checks: Array<{ key: string; status: string; message: string }>;
     selection?: { reason: string; considered: Array<{ allocationId: string; name: string; eligible: boolean; reasons: string[] }> };
   } | null;
 }
@@ -230,7 +230,7 @@ export default function PaymentsPage() {
           {details?.policy ? (
             <div className="policy-list">
               <div className="policy-item"><CheckCircle2 size={16} aria-hidden="true" /><span>Most one payment can be {formatMoney(details.policy.maxSinglePaymentAmount, overview.asset.decimals, overview.asset.code)}</span></div>
-              <div className="policy-item"><CheckCircle2 size={16} aria-hidden="true" /><span>{details.policy.requiresApproval ? "A second person must say yes before money is sent" : "No second approval needed"}</span></div>
+              <div className="policy-item"><CheckCircle2 size={16} aria-hidden="true" /><span>{details.policy.requiresApproval ? "The financial manager must approve before money is sent" : "No approval needed"}</span></div>
               <div className="policy-item"><CheckCircle2 size={16} aria-hidden="true" /><span>{details.policy.enforceReserveFloor ? "A backup amount is kept safe in this budget" : "No backup amount is set"}</span></div>
             </div>
           ) : (
@@ -273,7 +273,7 @@ export default function PaymentsPage() {
                 <div className="result-checks">
                   {result.evaluation.checks.map((check) => (
                     <div className="policy-item" key={check.key}>
-                      {check.passed ? <CheckCircle2 size={15} color="#5fe7ba" aria-hidden="true" /> : <XCircle size={15} color="#ff9eaf" aria-hidden="true" />}
+                      {check.status === "pass" ? <CheckCircle2 size={15} color="#5fe7ba" aria-hidden="true" /> : <XCircle size={15} color="#ff9eaf" aria-hidden="true" />}
                       <span>{check.message}</span>
                     </div>
                   ))}

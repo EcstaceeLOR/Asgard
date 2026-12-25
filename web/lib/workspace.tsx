@@ -32,6 +32,8 @@ import {
   readSession,
   shortAddress,
   storeSession,
+  type ManagerAction,
+  type ManagerActionResult,
   type StoredSession,
 } from "./api";
 import {
@@ -39,6 +41,7 @@ import {
   connectWalletById,
   disconnectWalletSession,
   signWalletMessage,
+  signWalletTransaction,
   walletOptions,
 } from "./wallet-kit";
 
@@ -77,6 +80,8 @@ interface WorkspaceContextValue {
   actorId: string;
   /** "admin" is the organization's financial manager. */
   role: string;
+  /** Has the financial manager's wallet sign an action, then submits it. */
+  signManagerAction: (action: ManagerAction) => Promise<ManagerActionResult>;
   orgModalOpen: boolean;
   openOrgModal: () => void;
   closeOrgModal: () => void;
@@ -250,6 +255,15 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     window.dispatchEvent(new CustomEvent("asgard:data-changed"));
   }, []);
 
+  const signManagerAction = useCallback(async (action: ManagerAction) => {
+    if (!wallet) throw new Error("Connect your wallet first.");
+    const prepared = await apiPost<{ actionId: string; transactionXdr: string; networkPassphrase: string }>("/api/v1/wallet-actions", action);
+    const signedTransactionXdr = await signWalletTransaction(wallet.walletId, wallet.address, prepared.transactionXdr, prepared.networkPassphrase);
+    const result = await apiPost<ManagerActionResult>(`/api/v1/wallet-actions/${prepared.actionId}`, { signedTransactionXdr });
+    window.dispatchEvent(new CustomEvent("asgard:data-changed"));
+    return result;
+  }, [wallet]);
+
   const saveWorkspace = useCallback(async (input: WorkspaceProfile) => {
     const next: WorkspaceProfile = {
       organizationName: input.organizationName.trim(),
@@ -289,6 +303,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     saveWorkspace,
     actorId,
     role,
+    signManagerAction,
     orgModalOpen,
     openOrgModal,
     closeOrgModal,
@@ -307,6 +322,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     saveWorkspace,
     actorId,
     role,
+    signManagerAction,
     orgModalOpen,
     openOrgModal,
     closeOrgModal,

@@ -100,6 +100,8 @@ export interface DecidePaymentRequestInput {
   idempotencyKey: string;
   decision: "approved" | "rejected";
   reason: string | null;
+  /** The approval signed by the financial manager's wallet, already confirmed on Soroban. */
+  transactionHash?: string;
 }
 
 export interface PaymentRequestRecord extends PaymentRequest {
@@ -260,38 +262,38 @@ export class PaymentRequestService {
       const categoryExists = await this.categoryExists(client, treasury.id, normalized.categoryKey);
 
       const evaluate = async (allocation: AllocationRow | null): Promise<PolicyEvaluation> => {
-      const recipientAllowed = allocation === null || recipient === null
-        ? null
-        : await this.linkExists(client, "allocation_recipients", "recipient_id", allocation.id, recipient.id);
-      const categoryAllowed = allocation === null
-        ? null
-        : await this.categoryLinkExists(client, allocation.id, treasury.id, normalized.categoryKey);
-      const policy = allocation === null ? null : await this.getLatestPolicy(client, allocation.id);
+        const recipientAllowed = allocation === null || recipient === null
+          ? null
+          : await this.linkExists(client, "allocation_recipients", "recipient_id", allocation.id, recipient.id);
+        const categoryAllowed = allocation === null
+          ? null
+          : await this.categoryLinkExists(client, allocation.id, treasury.id, normalized.categoryKey);
+        const policy = allocation === null ? null : await this.getLatestPolicy(client, allocation.id);
 
-      return evaluatePaymentPolicy({
-        treasuryId: treasury.id,
-        treasuryAssetId: treasuryAsset?.id ?? null,
-        requestedAssetId: requestedAsset?.id ?? null,
-        allocation: allocation && toAllocation(allocation),
-        allocationMatchesTreasury: allocation ? allocation.treasury_id === treasury.id : null,
-        policy: policy ? {
-          version: policy.version,
-          maxSinglePaymentAmount: BigInt(policy.max_single_payment_amount),
-          requiresApproval: policy.requires_approval,
-          enforceReserveFloor: policy.enforce_reserve_floor,
-        } satisfies PolicyConfig : null,
-        recipient: recipient ? {
-          id: recipient.id,
-          treasuryId: recipient.treasury_id,
-          approved: recipient.approved,
-        } : null,
-        recipientMatchesTreasury: recipient ? recipient.treasury_id === treasury.id : null,
-        recipientAllowed,
-        categoryExists,
-        categoryAllowed,
-        categoryKey: normalized.categoryKey,
-        amount: normalized.amount,
-      });
+        return evaluatePaymentPolicy({
+          treasuryId: treasury.id,
+          treasuryAssetId: treasuryAsset?.id ?? null,
+          requestedAssetId: requestedAsset?.id ?? null,
+          allocation: allocation && toAllocation(allocation),
+          allocationMatchesTreasury: allocation ? allocation.treasury_id === treasury.id : null,
+          policy: policy ? {
+            version: policy.version,
+            maxSinglePaymentAmount: BigInt(policy.max_single_payment_amount),
+            requiresApproval: policy.requires_approval,
+            enforceReserveFloor: policy.enforce_reserve_floor,
+          } satisfies PolicyConfig : null,
+          recipient: recipient ? {
+            id: recipient.id,
+            treasuryId: recipient.treasury_id,
+            approved: recipient.approved,
+          } : null,
+          recipientMatchesTreasury: recipient ? recipient.treasury_id === treasury.id : null,
+          recipientAllowed,
+          categoryExists,
+          categoryAllowed,
+          categoryKey: normalized.categoryKey,
+          amount: normalized.amount,
+        });
       };
 
       // Budget rows stay locked until commit, so concurrent requests are evaluated one
@@ -375,9 +377,27 @@ export class PaymentRequestService {
   }
 
   async decide(actorId: string, paymentRequestId: string, input: DecidePaymentRequestInput): Promise<PaymentRequestMutationResult> {
+    // The contract decides who approved, so an approval counts only once it is recorded there.
+    if (input.decision === "approved" && this.adapter && await this.adapter.manager()
+      && await this.adapter.reservationStatus(requestIdBytes(paymentRequestId)) !== "Approved") {
+      throw new ApiError(409, "WALLET_SIGNATURE_REQUIRED", "The financial manager must approve this payment with their own wallet");
+    }
     const result = await this.recordDecision(actorId, paymentRequestId, input);
     if (!result.idempotent && input.decision === "rejected") await this.releaseOnChain(paymentRequestId);
     return result;
+  }
+
+  /** The contract can approve only what it holds, so a hold that was deferred is placed now. */
+  async ensureHeldOnChain(paymentRequestId: string): Promise<void> {
+    if (!this.adapter) return;
+    const requestBytes = requestIdBytes(paymentRequestId);
+    if (await this.adapter.reservationStatus(requestBytes) === null) await this.reserveOnChain(paymentRequestId);
+    const status = await this.adapter.reservationStatus(requestBytes);
+    if (status !== "Pending") {
+      throw new ApiError(409, "HOLD_NOT_READY", status === null
+        ? "The money could not be held on Stellar. Please try again in a moment."
+        : `This payment is already ${status.toLowerCase()} on Stellar`);
+    }
   }
 
   /** Mirrors the hold on Soroban. If the network is unavailable, settlement reserves later. */
@@ -507,10 +527,10 @@ export class PaymentRequestService {
       }
 
       const inserted = await client.query<ApprovalRow>(`
-        INSERT INTO approvals (payment_request_id, approver_id, decision, reason, idempotency_key)
-        VALUES ($1, $2, $3, $4, $5)
+        INSERT INTO approvals (payment_request_id, approver_id, decision, reason, idempotency_key, transaction_hash)
+        VALUES ($1, $2, $3, $4, $5, $6)
         RETURNING id, payment_request_id, approver_id, decision, reason, idempotency_key, decided_at
-      `, [paymentRequestId, actor.id, input.decision, input.reason, idempotencyKey]);
+      `, [paymentRequestId, actor.id, input.decision, input.reason, idempotencyKey, input.transactionHash ?? null]);
 
       if (input.decision === "approved") {
         const lapsed = await client.query(

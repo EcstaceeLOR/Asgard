@@ -22,6 +22,7 @@ interface SettlementContextRow {
   hold_status: string | null;
   hold_soroban_id: string | null;
   hold_transaction_hash: string | null;
+  approval_transaction_hash: string | null;
 }
 
 interface SettlementRow {
@@ -202,21 +203,24 @@ export class SettlementService {
         reserved = true;
         await this.linkHold(settlement.id, reservationEvidence.transactionHash);
       } else {
-      reservationEvidence = await this.adapter.reserve({
-        requester: this.adapter.signerPublicKey(),
-        requestId: requestBytes,
-        allocationId: context.soroban_allocation_id,
-        recipient: context.recipient_address,
-        amount: BigInt(context.amount),
-        category: context.category_key,
-        expiresAt: BigInt(Math.floor(expiresAt.getTime() / 1000)),
-      });
-      reserved = true;
-      await this.recordReservation(paymentRequestId, context.allocation_id, BigInt(context.amount), requestBytes, expiresAt, reservationEvidence);
+        reservationEvidence = await this.adapter.reserve({
+          requester: this.adapter.signerPublicKey(),
+          requestId: requestBytes,
+          allocationId: context.soroban_allocation_id,
+          recipient: context.recipient_address,
+          amount: BigInt(context.amount),
+          category: context.category_key,
+          expiresAt: BigInt(Math.floor(expiresAt.getTime() / 1000)),
+        });
+        reserved = true;
+        await this.recordReservation(paymentRequestId, context.allocation_id, BigInt(context.amount), requestBytes, expiresAt, reservationEvidence);
       }
 
       stage = "approve";
-      approvalEvidence = await this.adapter.approve(requestBytes);
+      approvalEvidence = context.approval_transaction_hash
+        // The financial manager's wallet already approved this on Soroban.
+        ? { transactionHash: context.approval_transaction_hash, ledger: null, explorerUrl: "", events: [] }
+        : await this.adapter.approve(requestBytes);
       approved = true;
       await this.updateSettlementEvidence(settlement.id, { approvalTransactionHash: approvalEvidence.transactionHash });
 
@@ -266,6 +270,77 @@ export class SettlementService {
         ? `${executionError.message}; reservation release also failed: ${releaseError.message}`
         : executionError.message;
       return this.fail(paymentRequestId, settlement.id, releaseError ? "RELEASE_FAILED" : executionError.code, message, executionError.retryable);
+    }
+  }
+
+  /**
+   * Pays a held request under the financial manager's signed limit. Returns false, leaving the
+   * request waiting for approval, when the contract does not allow it.
+   */
+  async payUnderMandate(paymentRequestId: string): Promise<boolean> {
+    const { adapter } = this;
+    if (!adapter) return false;
+    const client = await this.pool.connect();
+    let context: SettlementContextRow;
+    let settlementId: string;
+    try {
+      await client.query("BEGIN");
+      context = await this.getContext(client, paymentRequestId, true);
+      if (context.payment_status !== "pending_approval" || context.hold_status !== "reserved"
+        || context.hold_soroban_id === null || context.hold_transaction_hash === null) {
+        await client.query("ROLLBACK");
+        return false;
+      }
+      const inserted = await client.query<{ id: string }>(`
+        INSERT INTO settlements (payment_request_id, idempotency_key, status, authorized_by, reservation_transaction_hash)
+        VALUES ($1, $2, 'pending', 'agent_mandate', $3) RETURNING id
+      `, [paymentRequestId, `agent-mandate-${paymentRequestId}`, context.hold_transaction_hash]);
+      settlementId = inserted.rows[0]?.id ?? "";
+      await client.query("UPDATE payment_requests SET status = 'settling' WHERE id = $1", [paymentRequestId]);
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+
+    const hold: StellarTransactionEvidence = { transactionHash: context.hold_transaction_hash ?? "", ledger: null, explorerUrl: "", events: [] };
+    let paid: StellarTransactionEvidence;
+    try {
+      paid = await adapter.agentPay(requestIdBytes(paymentRequestId), settlementReferenceBytes(paymentRequestId));
+    } catch (error) {
+      if (error instanceof StellarExecutionError && error.retryable && error.transactionHash) {
+        await this.markUnknownSubmitted(paymentRequestId, settlementId, "settle", error.transactionHash);
+        return true;
+      }
+      await this.returnToApproval(context, settlementId, error instanceof Error ? error.message : String(error));
+      return false;
+    }
+    try {
+      await this.confirm(paymentRequestId, settlementId, BigInt(context.amount), hold, null, paid);
+    } catch {
+      await this.markSubmitted(paymentRequestId, settlementId, BigInt(context.amount), hold, null, paid);
+    }
+    return true;
+  }
+
+  private async returnToApproval(context: SettlementContextRow, settlementId: string, message: string): Promise<void> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("DELETE FROM settlements WHERE id = $1", [settlementId]);
+      await client.query("UPDATE payment_requests SET status = 'pending_approval' WHERE id = $1 AND status = 'settling'", [context.payment_id]);
+      await client.query(`
+        INSERT INTO audit_events (organization_id, entity_type, entity_id, event_type, source, payload)
+        VALUES ($1, 'payment_request', $2, 'agent_payment_declined', 'stellar', $3::jsonb)
+      `, [context.organization_id, context.payment_id, JSON.stringify({ message })]);
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
     }
   }
 
@@ -328,7 +403,7 @@ export class SettlementService {
     settlementId: string,
     amount: bigint,
     reservation: StellarTransactionEvidence,
-    approval: StellarTransactionEvidence,
+    approval: StellarTransactionEvidence | null,
     final: StellarTransactionEvidence,
   ): Promise<void> {
     const client = await this.pool.connect();
@@ -341,10 +416,10 @@ export class SettlementService {
           approval_transaction_hash = $6, explorer_url = $7,
           submitted_at = COALESCE(submitted_at, now()), confirmed_at = now(), updated_at = now()
         WHERE id = $1
-      `, [settlementId, final.transactionHash, final.ledger, amount.toString(), reservation.transactionHash, approval.transactionHash, final.explorerUrl]);
+      `, [settlementId, final.transactionHash, final.ledger, amount.toString(), reservation.transactionHash, approval?.transactionHash ?? null, final.explorerUrl]);
       await client.query("UPDATE payment_requests SET status = 'settled' WHERE id = $1", [paymentRequestId]);
       await client.query("UPDATE reservations SET status = 'consumed', released_at = NULL, release_reason = NULL WHERE payment_request_id = $1", [paymentRequestId]);
-      await this.writeEvents(client, paymentRequestId, [reservation, approval, final]);
+      await this.writeEvents(client, paymentRequestId, [reservation, ...(approval ? [approval] : []), final]);
       const context = await this.getContext(client, paymentRequestId, false);
       await client.query(`
         INSERT INTO audit_events (organization_id, entity_type, entity_id, event_type, actor_user_id, source, payload)
@@ -354,6 +429,7 @@ export class SettlementService {
         ledger: final.ledger,
         explorerUrl: final.explorerUrl,
         amount: amount.toString(),
+        authorizedBy: approval ? "manager" : "agent_mandate",
       })]);
       await client.query("COMMIT");
     } catch (error) {
@@ -369,7 +445,7 @@ export class SettlementService {
     settlementId: string,
     amount: bigint,
     reservation: StellarTransactionEvidence,
-    approval: StellarTransactionEvidence,
+    approval: StellarTransactionEvidence | null,
     final: StellarTransactionEvidence,
   ): Promise<void> {
     const client = await this.pool.connect();
@@ -382,7 +458,7 @@ export class SettlementService {
           approval_transaction_hash = $6, explorer_url = $7,
           submitted_at = COALESCE(submitted_at, now()), updated_at = now()
         WHERE id = $1
-      `, [settlementId, final.transactionHash, final.ledger, amount.toString(), reservation.transactionHash, approval.transactionHash, final.explorerUrl]);
+      `, [settlementId, final.transactionHash, final.ledger, amount.toString(), reservation.transactionHash, approval?.transactionHash ?? null, final.explorerUrl]);
       await client.query("UPDATE payment_requests SET status = 'settling' WHERE id = $1", [paymentRequestId]);
       await client.query("COMMIT");
     } catch (error) {
@@ -478,7 +554,9 @@ export class SettlementService {
         p.allocation_id, a.soroban_allocation_id, a.allocation_key,
         r.stellar_address AS recipient_address, p.amount::text, p.category_key,
         COALESCE(res.expires_at, p.expires_at) AS expires_at, res.status::text AS hold_status,
-        res.soroban_reservation_id AS hold_soroban_id, res.transaction_hash AS hold_transaction_hash
+        res.soroban_reservation_id AS hold_soroban_id, res.transaction_hash AS hold_transaction_hash,
+        (SELECT ap.transaction_hash FROM approvals ap
+          WHERE ap.payment_request_id = p.id AND ap.decision = 'approved' ORDER BY ap.decided_at DESC LIMIT 1) AS approval_transaction_hash
       FROM payment_requests p
       JOIN treasury_accounts t ON t.id = p.treasury_id
       LEFT JOIN allocations a ON a.id = p.allocation_id

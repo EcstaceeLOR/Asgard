@@ -220,6 +220,19 @@ export async function signWalletMessage(id: string, address: string, message: st
   }
 }
 
+/** Asks the wallet to sign a prepared Soroban transaction. Asgard submits it afterwards. */
+export async function signWalletTransaction(id: string, address: string, xdr: string, networkPassphrase: string): Promise<string> {
+  if (id !== "varial") throw new Error("Approvals and limits need Varial for now. Please connect with Varial.");
+  try {
+    const result = await (await varialSdk()).signTransaction(xdr, { networkPassphrase, address });
+    if (result.error) throw result.error;
+    if (!result.signedTxXdr) throw new Error("The wallet did not sign. Please try again.");
+    return result.signedTxXdr;
+  } catch (reason) {
+    throw normalizeWalletError(reason, "The wallet did not sign. Please try again.");
+  }
+}
+
 export async function disconnectWalletSession(): Promise<void> {
   try {
     // Asgard keeps no wallet session of its own beyond the login token.

@@ -1,9 +1,10 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
-import { Keypair } from "@stellar/stellar-sdk";
+import { Keypair, TransactionBuilder } from "@stellar/stellar-sdk";
 import { loadConfig } from "../src/config/env.js";
 import { createApiServer } from "../src/api/server.js";
 import { createDbPool } from "../src/db/client.js";
@@ -11,6 +12,9 @@ import { TreasuryRepository } from "../src/db/repositories/treasury.js";
 import { PaymentRequestService } from "../src/services/payment-requests.js";
 import { SettlementService } from "../src/services/settlement.js";
 import { WorkflowService } from "../src/services/workflows.js";
+import { AgentService } from "../src/services/agent.js";
+import { InstructionReader } from "../src/services/ai-reader.js";
+import { ManagerActionService } from "../src/services/manager-actions.js";
 import { createSorobanAdapter } from "../src/stellar/soroban.js";
 import { createReconciliationWorker } from "../src/services/reconciliation.js";
 import type { Pool } from "pg";
@@ -33,7 +37,10 @@ const ids = {
 interface ApiSuccess<T> { data: T; meta: { requestId: string; timestamp: string } }
 interface ApiFailure { error: { code: string; message: string }; meta: { requestId: string; timestamp: string } }
 
-const managerWallet = Keypair.random();
+// The live test signs as the manager of a test contract, so it needs that wallet's key.
+const managerWallet = process.env.ASGARD_LIVE_MANAGER_SECRET
+  ? Keypair.fromSecret(process.env.ASGARD_LIVE_MANAGER_SECRET)
+  : Keypair.random();
 let pool: Pool | undefined;
 let server: Server | undefined;
 let baseUrl = "";
@@ -100,12 +107,16 @@ async function startApi(): Promise<void> {
     config.stellarSignerSecret,
     config.stellarNetwork,
   );
+  const paymentRequestService = new PaymentRequestService(pool, adapter);
+  const settlementService = new SettlementService(pool, adapter);
   server = createApiServer({
     treasuryRepository: new TreasuryRepository(pool, { adminWallet: managerWallet.publicKey(), firstWalletIsAdmin: false }),
     auth: { sessionSecret: "integration-secret", trustUserHeader: true },
-    paymentRequestService: new PaymentRequestService(pool, adapter),
-    settlementService: new SettlementService(pool, adapter),
+    paymentRequestService,
+    settlementService,
     workflowService: new WorkflowService(pool, adapter),
+    agentService: new AgentService(pool, new InstructionReader(null), paymentRequestService, settlementService, adapter),
+    managerActionService: new ManagerActionService(pool, adapter, paymentRequestService, settlementService),
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -381,51 +392,92 @@ test("only the financial manager's signed wallet becomes admin", { skip: !enable
   }
 });
 
-test("live Stellar smoke flow is opt-in and requires explicit signer and contract configuration", { skip: !enabled || process.env.ASGARD_LIVE_STELLAR !== "1" }, async (context: TestContext) => {
-  const config = loadConfig();
-  assert.ok(config.stellarSignerSecret, "ASGARD_LIVE_STELLAR=1 requires STELLAR_SIGNER_SECRET");
-  assert.doesNotMatch(config.sorobanContractId, /X{5}/, "ASGARD_LIVE_STELLAR=1 requires a deployed Soroban contract ID");
-  assert.equal(config.stellarNetwork, "testnet", "The live smoke flow is intentionally limited to Stellar Testnet");
-  const key = `issue8-live-${Date.now()}`;
-  const created = await api<{ paymentRequest: { id: string; status: string } }>("/api/v1/payment-requests", {
-    actor: ids.requester,
-    method: "POST",
-    body: requestBody(key, { amount: amount(1) }),
-  });
-  assert.equal(created.status, 201, JSON.stringify(created.body));
-  const paymentId = success(created).paymentRequest.id;
-  createdPaymentIds.push(paymentId);
-  assert.equal(success(created).paymentRequest.status, "pending_approval");
-  assert.ok(pool);
-  const held = await pool.query<{ soroban_reservation_id: string | null; transaction_hash: string | null }>(
-    "SELECT soroban_reservation_id, transaction_hash FROM reservations WHERE payment_request_id = $1", [paymentId],
-  );
-  assert.ok(held.rows[0]?.soroban_reservation_id, "the money must be held on Soroban before approval");
-  context.diagnostic(`Hold transaction ${held.rows[0].transaction_hash}`);
-  const before = await balances(ids.alpha);
-  const approval = await api<{ paymentRequest: { status: string } }>(`/api/v1/payment-requests/${paymentId}/approval`, {
-    actor: ids.admin,
-    method: "POST",
-    body: { idempotencyKey: `${key}-approval`, decision: "approved" },
-  });
-  assert.equal(approval.status, 201, JSON.stringify(approval.body));
-  const settlement = await api<{ settlement: { status: string; transactionHash: string | null; explorerUrl: string | null } }>(`/api/v1/payment-requests/${paymentId}/settlement`, {
-    actor: ids.admin,
-    method: "POST",
-    body: { idempotencyKey: `${key}-settlement` },
-  });
-  assert.equal(settlement.status, 201, JSON.stringify(settlement.body));
-  const record = success(settlement).settlement;
-  assert.equal(record.status, "confirmed", JSON.stringify(record));
-  assert.ok(record.transactionHash, "confirmed settlement must include a Stellar transaction hash");
-  assert.match(record.explorerUrl ?? "", /stellar\.expert\/explorer\/testnet\/tx\//);
-  context.diagnostic(`Payment transaction ${record.transactionHash}`);
-  const after = await balances(ids.alpha);
-  assert.equal(before.reserved - after.reserved, BigInt(amount(1)));
-  assert.equal(after.spent - before.spent, BigInt(amount(1)));
+interface AgentReply {
+  kind: "question" | "result";
+  question?: string;
+  payments?: Array<{ paymentRequestId: string; outcome: string; explanation: string; budget: string | null; explorerUrl: string | null; selection: { considered: unknown[] } | null }>;
+}
 
-  const reconciliation = createReconciliationWorker(pool, config.sorobanRpcUrl, config.sorobanContractId);
-  const result = await reconciliation.runOnce();
-  assert.equal(result.contractId, config.sorobanContractId);
+async function instruct(actor: { actor?: string; token?: string }, ...messages: string[]): Promise<AgentReply> {
+  const reply = success(await api<AgentReply>("/api/v1/agent/instructions", {
+    ...actor, method: "POST", body: { instructionId: randomUUID(), messages },
+  }));
+  createdPaymentIds.push(...(reply.payments ?? []).map((item) => item.paymentRequestId));
+  return reply;
+}
+
+test("the agent asks, holds money and waits, but never pays without a signed limit", { skip: !enabled }, async () => {
+  const actor = { actor: ids.requester };
+  const start = await balances(ids.beta);
+  const asked = await instruct(actor, "Pay Dev Freelance 12 USDC");
+  assert.match(asked.question ?? "", /What kind of expense/);
+  assert.equal((await balances(ids.beta)).reserved, start.reserved, "a question must not hold money");
+
+  const [held] = (await instruct(actor, "Pay Dev Freelance 12 USDC", "development for Beta")).payments ?? [];
+  assert.equal(held?.outcome, "needs_approval");
+  assert.equal(held?.budget, "Project Beta");
+  assert.equal(held?.selection?.considered.length, 3);
+  assert.equal((await balances(ids.beta)).reserved - start.reserved, BigInt(amount(12)));
+
+  const [refused] = (await instruct(actor, "Pay Dev Freelance 5,001 USDC for the Beta website")).payments ?? [];
+  assert.equal(refused?.outcome, "refused");
+
+  const grant = { type: "grant_mandate", allocationId: ids.beta, scope: "members", maxPayment: amount(1), totalLimit: amount(1), expiresAt: new Date(Date.now() + 3_600_000).toISOString() };
+  failure(await api("/api/v1/wallet-actions", { ...actor, method: "POST", body: grant }), 403, "FORBIDDEN");
+});
+
+test("live Stellar flow: only the manager's wallet approves, and the agent pays only within its signed limit", { skip: !enabled || process.env.ASGARD_LIVE_STELLAR !== "1" }, async (context: TestContext) => {
+  const config = loadConfig();
+  assert.equal(config.stellarNetwork, "testnet", "The live flow is intentionally limited to Stellar Testnet");
+  assert.ok(process.env.ASGARD_LIVE_MANAGER_SECRET, "ASGARD_LIVE_STELLAR=1 requires ASGARD_LIVE_MANAGER_SECRET, the manager wallet of a test contract");
+  assert.ok(pool);
+
+  const walletAddress = managerWallet.publicKey();
+  const challenge = success(await api<{ challengeId: string; message: string }>("/api/v1/session/challenge", { method: "POST", body: { walletAddress } }));
+  const session = success(await api<{ token: string; role: string }>("/api/v1/session/connect", { method: "POST", body: {
+    walletAddress, challengeId: challenge.challengeId, signature: Buffer.from(managerWallet.signMessage(challenge.message)).toString("base64"),
+  } }));
+  assert.equal(session.role, "admin");
+  const manager = { token: session.token };
+
+  const sign = async (action: Record<string, unknown>, signer = managerWallet) => {
+    const prepared = success(await api<{ actionId: string; transactionXdr: string; networkPassphrase: string }>("/api/v1/wallet-actions", { ...manager, method: "POST", body: action }));
+    const transaction = TransactionBuilder.fromXDR(prepared.transactionXdr, prepared.networkPassphrase);
+    transaction.sign(signer);
+    return api<{ transactionHash: string; settlement: { status: string; transactionHash: string } | null }>(
+      `/api/v1/wallet-actions/${prepared.actionId}`, { ...manager, method: "POST", body: { signedTransactionXdr: transaction.toXDR() } });
+  };
+
+  // 1. An approval needs the manager's own signature; the server's key and a wrong key are refused.
+  const key = `live-${Date.now()}`;
+  const created = success(await api<{ paymentRequest: { id: string } }>("/api/v1/payment-requests", { actor: ids.requester, method: "POST", body: requestBody(key, { amount: amount(1) }) }));
+  const paymentId = created.paymentRequest.id;
+  createdPaymentIds.push(paymentId);
+  const start = await balances(ids.alpha);
+  failure(await api(`/api/v1/payment-requests/${paymentId}/approval`, { ...manager, method: "POST", body: { idempotencyKey: key, decision: "approved" } }), 409, "WALLET_SIGNATURE_REQUIRED");
+  const approve = { type: "approve_payment", paymentRequestId: paymentId };
+  assert.equal((await sign(approve, Keypair.random())).status, 502);
+  const approved = success(await sign(approve));
+  assert.equal(approved.settlement?.status, "confirmed", JSON.stringify(approved));
+  context.diagnostic(`Wallet approval ${approved.transactionHash}`);
+  context.diagnostic(`Payment ${approved.settlement?.transactionHash}`);
+  const afterApproval = await balances(ids.alpha);
+  assert.equal(start.reserved - afterApproval.reserved, BigInt(amount(1)));
+  assert.equal(afterApproval.spent - start.spent, BigInt(amount(1)));
+
+  // 2. Inside the signed limit the agent pays; above it, or after it is revoked, it waits.
+  const granted = success(await sign({ type: "grant_mandate", allocationId: ids.alpha, scope: "manager", maxPayment: amount(2), totalLimit: amount(3), expiresAt: new Date(Date.now() + 3_600_000).toISOString() }));
+  context.diagnostic(`Agent limit ${granted.transactionHash}`);
+  const outcome = async (actor: { actor?: string; token?: string }, text: string) => (await instruct(actor, text)).payments?.[0];
+  const paid = await outcome(manager, "Pay Dev Freelance 2 USDC for the Alpha website");
+  assert.equal(paid?.outcome, "paid", JSON.stringify(paid));
+  context.diagnostic(`Agent payment ${paid?.explorerUrl}`);
+  assert.equal((await balances(ids.alpha)).spent - afterApproval.spent, BigInt(amount(2)));
+  assert.match((await outcome(manager, "Pay Dev Freelance 2 USDC for Alpha hosting"))?.explanation ?? "", /left to spend/);
+  assert.match((await outcome({ actor: ids.requester }, "Pay Dev Freelance 1 USDC for Alpha hosting"))?.explanation ?? "", /own instructions/);
+  success(await sign({ type: "revoke_mandate", allocationId: ids.alpha }));
+  assert.equal((await outcome(manager, "Pay Dev Freelance 1 USDC for Alpha hosting"))?.outcome, "needs_approval");
+
+  const result = await createReconciliationWorker(pool, config.sorobanRpcUrl, config.sorobanContractId).runOnce();
   assert.ok(result.scannedTo >= result.scannedFrom);
 });

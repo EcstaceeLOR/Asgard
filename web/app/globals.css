@@ -3578,3 +3578,35 @@ html { scroll-behavior: smooth; scroll-padding-top: 24px; }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
 }
+
+/* Payment agent */
+
+.agent-turns { display: grid; gap: 14px; margin-bottom: 20px; }
+.agent-start { display: grid; gap: 8px; justify-items: start; }
+.agent-start p { margin: 0 0 4px; color: var(--muted); }
+.agent-start button { padding: 10px 14px; border: 1px solid var(--line-strong); border-radius: 12px; background: rgba(132, 88, 245, 0.08); color: #e3ddfb; text-align: left; }
+.agent-start button:hover { border-color: var(--violet); }
+.agent-you { justify-self: end; max-width: 85%; margin: 0; padding: 11px 15px; border-radius: 16px 16px 4px 16px; background: #4a24b8; color: #fff; overflow-wrap: anywhere; }
+.agent-ask { display: flex; gap: 10px; margin: 0; color: #e3ddfb; }
+.agent-ask svg { flex: none; margin-top: 1px; color: var(--violet-bright); }
+.agent-results { display: grid; gap: 10px; }
+.agent-result { padding: 16px 18px; border: 1px solid var(--line-strong); border-radius: 14px; overflow-wrap: anywhere; }
+.agent-result h3 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; font-weight: 650; }
+.agent-result.good h3 { color: var(--mint); }
+.agent-result.wait h3 { color: var(--amber); }
+.agent-result.bad h3 { color: var(--rose); }
+.agent-result p { margin: 6px 0 0; color: #b9b4d4; }
+.agent-result .agent-sum { color: #fff; font-size: 17px; }
+.agent-result details { margin-top: 10px; }
+.agent-result summary { cursor: pointer; }
+.agent-result ul { display: grid; gap: 4px; margin: 6px 0 0; padding-left: 18px; color: #b9b4d4; }
+.agent-result a { display: inline-flex; align-items: center; gap: 6px; margin-top: 10px; color: var(--violet-bright); text-decoration: underline; text-underline-offset: 3px; }
+.agent-form .action-row { margin-top: 12px; }
+.agent-reader { display: flex; gap: 8px; margin-top: 18px; }
+.agent-reader svg { flex: none; }
+.agent-limit { padding: 14px 0; border-top: 1px solid var(--line); }
+.agent-limit h3, .agent-grant h3 { margin: 0; font-size: 15px; font-weight: 650; }
+.agent-limit p { margin: 6px 0; color: #b9b4d4; }
+.agent-limit progress { width: 100%; height: 6px; accent-color: var(--mint); }
+.agent-grant { display: grid; gap: 14px; margin-top: 16px; padding-top: 18px; border-top: 1px solid var(--line); }
+.agent-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }

@@ -7,6 +7,9 @@ import { SettlementService } from "./services/settlement.js";
 import { createSorobanAdapter } from "./stellar/soroban.js";
 import { createReconciliationWorker } from "./services/reconciliation.js";
 import { WorkflowService } from "./services/workflows.js";
+import { AgentService } from "./services/agent.js";
+import { InstructionReader } from "./services/ai-reader.js";
+import { ManagerActionService } from "./services/manager-actions.js";
 
 function log(level: "info" | "error", event: string, details: Record<string, unknown> = {}): void {
   const entry = {
@@ -27,6 +30,7 @@ const sorobanAdapter = createSorobanAdapter(
   config.stellarSignerSecret,
   config.stellarNetwork,
 );
+const paymentRequestService = new PaymentRequestService(pool, sorobanAdapter);
 const settlementService = new SettlementService(pool, sorobanAdapter);
 const workflowService = new WorkflowService(pool, sorobanAdapter);
 const server = createApiServer({
@@ -37,9 +41,11 @@ const server = createApiServer({
   }),
   auth: { sessionSecret: config.sessionSecret, trustUserHeader: config.nodeEnv !== "production" },
   ...(config.webOrigin ? { webOrigin: config.webOrigin } : {}),
-  paymentRequestService: new PaymentRequestService(pool, sorobanAdapter),
+  paymentRequestService,
   settlementService,
   workflowService,
+  agentService: new AgentService(pool, new InstructionReader(config.aiProvider), paymentRequestService, settlementService, sorobanAdapter),
+  managerActionService: new ManagerActionService(pool, sorobanAdapter, paymentRequestService, settlementService),
   healthCheck: async () => {
     const result = await pool.query<{ schema_ready: boolean }>(`
       SELECT EXISTS (

@@ -123,6 +123,49 @@ export interface AuditRecord {
   occurredAt: string;
 }
 
+export interface AgentStatus {
+  reader: "model" | "built_in";
+  /** True when approvals must be signed by the financial manager's wallet. */
+  walletSigning: boolean;
+  limits: Array<{
+    allocationId: string;
+    scope: "manager" | "members";
+    maxPayment: string;
+    totalLimit: string;
+    spent: string;
+    expiresAt: string;
+    active: boolean;
+    transactionHash: string;
+  }>;
+}
+
+export type AgentReply =
+  | { kind: "question"; question: string; restart: boolean }
+  | {
+    kind: "result";
+    payments: Array<{
+      paymentRequestId: string;
+      recipient: string;
+      amount: string;
+      category: string;
+      budget: string | null;
+      outcome: "paid" | "needs_approval" | "refused" | "unconfirmed";
+      explanation: string;
+      selection: { reason: string; considered: Array<{ allocationId: string; name: string; eligible: boolean; reasons: string[] }> } | null;
+      explorerUrl: string | null;
+    }>;
+  };
+
+export type ManagerAction =
+  | { type: "approve_payment"; paymentRequestId: string }
+  | { type: "grant_mandate"; allocationId: string; maxPayment: string; totalLimit: string; expiresAt: string; scope: "manager" | "members" }
+  | { type: "revoke_mandate"; allocationId: string };
+
+export interface ManagerActionResult {
+  transactionHash: string;
+  settlement: { status: string; transactionHash: string | null; failureMessage: string | null; explorerUrl: string | null } | null;
+}
+
 export class AsgardApiError extends Error {
   readonly status: number;
   readonly code: string;

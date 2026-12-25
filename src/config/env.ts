@@ -21,6 +21,10 @@ const envSchema = z.object({
   ASGARD_ADMIN_WALLET: stellarPublicKey.optional().or(z.literal("")),
   ASGARD_SESSION_SECRET: z.string().min(32).optional().or(z.literal("")),
   ASGARD_WEB_ORIGIN: z.string().url().optional().or(z.literal("")),
+  /** Optional AI provider with an OpenAI-compatible chat API. All three are needed to turn it on. */
+  ASGARD_AI_BASE_URL: z.string().url().optional().or(z.literal("")),
+  ASGARD_AI_API_KEY: z.string().optional(),
+  ASGARD_AI_MODEL: z.string().optional(),
   TREASURY_ASSET_CODE: z.string().trim().min(1).max(12),
   TREASURY_ASSET_ISSUER: stellarPublicKey,
   TREASURY_ASSET_DECIMALS: z.coerce.number().int().min(0).max(7),
@@ -47,6 +51,7 @@ export interface AppConfig {
   webOrigin: string | undefined;
   adminWallet: string | undefined;
   sessionSecret: string;
+  aiProvider: { baseUrl: string; apiKey: string; model: string } | null;
   treasuryAsset: {
     code: string;
     issuer: string;
@@ -68,7 +73,9 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
     throw new Error(`Invalid environment configuration\n${problems.join("\n")}`);
   }
 
+  const { ASGARD_AI_BASE_URL: baseUrl, ASGARD_AI_API_KEY: apiKey, ASGARD_AI_MODEL: model } = parsed.data;
   return {
+    aiProvider: baseUrl && apiKey && model ? { baseUrl, apiKey, model } : null,
     nodeEnv: parsed.data.NODE_ENV,
     port: parsed.data.PORT,
     reconciliationIntervalMs: parsed.data.RECONCILIATION_INTERVAL_MS,

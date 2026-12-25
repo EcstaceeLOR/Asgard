@@ -5,6 +5,7 @@ import {
   ArrowRight,
   BarChart3,
   Bell,
+  Bot,
   Building2,
   CalendarClock,
   CheckCircle2,
@@ -40,6 +41,7 @@ import { AsgardMark, RidgeArt } from "./brand";
 const navItems: Array<{ href: string; label: string; icon: typeof LayoutDashboard }> = [
   { href: "/dashboard", label: "Overview", icon: LayoutDashboard },
   { href: "/allocations", label: "Budgets", icon: Layers3 },
+  { href: "/agent", label: "Agent", icon: Bot },
   { href: "/payments", label: "Payments", icon: CircleDollarSign },
   { href: "/reservations", label: "Holds", icon: CalendarClock },
   { href: "/approvals", label: "Approvals", icon: CheckCircle2 },
