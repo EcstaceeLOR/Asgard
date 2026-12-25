@@ -297,7 +297,7 @@ function PolicyPanel({ allocations, details, code, decimals }: { allocations: Al
           </div>
           <div className="policy-item">
             <Check size={16} aria-hidden="true" />
-            <span>{details.policy.requiresApproval ? "A second person must say yes before money is sent." : "No second approval is needed for this budget."}</span>
+            <span>{details.policy.requiresApproval ? "The financial manager must approve before money is sent." : "No second approval is needed for this budget."}</span>
           </div>
           <div className="policy-item">
             <Check size={16} aria-hidden="true" />
