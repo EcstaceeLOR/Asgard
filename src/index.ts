@@ -47,6 +47,9 @@ const server = createApiServer({
   workflowService,
   agentService: new AgentService(pool, new InstructionReader(config.aiProvider), paymentRequestService, settlementService, sorobanAdapter),
   managerActionService: new ManagerActionService(pool, sorobanAdapter, paymentRequestService, settlementService),
+  onUnexpectedError: (error, requestId) => log("error", "request_failed", {
+    requestId, message: error instanceof Error ? error.message : String(error),
+  }),
   healthCheck: async () => {
     const result = await pool.query<{ schema_ready: boolean }>(`
       SELECT EXISTS (

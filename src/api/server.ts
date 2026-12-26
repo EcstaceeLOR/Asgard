@@ -35,6 +35,8 @@ export interface ApiServerDependencies {
   auth: AuthOptions;
   webOrigin?: string;
   healthCheck?: () => Promise<Record<string, string>>;
+  /** Told about errors the caller only sees as "unexpected", so their cause is not lost. */
+  onUnexpectedError?: (error: unknown, requestId: string) => void;
 }
 
 const MAX_BODY_BYTES = 1_048_576;
@@ -430,6 +432,7 @@ export function createApiServer(dependencies: ApiServerDependencies): Server {
       const code = isApiError(error) ? error.code : "INTERNAL_ERROR";
       const message = isApiError(error) ? error.message : "An unexpected error occurred";
       const details = isApiError(error) ? error.details : undefined;
+      if (!isApiError(error)) dependencies.onUnexpectedError?.(error, requestId);
       sendJson(response, statusCode, failureResponse(requestId, code, message, details), requestId);
     }
   });

@@ -3650,7 +3650,13 @@ html { scroll-behavior: smooth; scroll-padding-top: 24px; }
 .lp ul, .lp ol { list-style: none; }
 .lp h1, .lp h2 { color: #fff; font-weight: 700; letter-spacing: -0.035em; line-height: 1.08; text-wrap: balance; }
 .lp h1 { font-size: clamp(34px, 4.6vw, 54px); }
-.lp-lines span { display: block; }
+/* White at rest. Hovering sweeps a colour across the line, a different one for each. */
+.lp-lines span { --to: #ff8be0; display: block; width: fit-content; padding-bottom: 0.12em; margin-bottom: -0.12em; color: transparent; background: linear-gradient(90deg, var(--to) 0 40%, #fff 60%) 100% 0 / 260% 100%; -webkit-background-clip: text; background-clip: text; transition: background-position 0.45s ease, transform 0.3s ease, filter 0.3s ease; }
+.lp-lines span:nth-child(2) { --to: #6fc3ff; }
+.lp-lines span:nth-child(3) { --to: #ff9d6e; }
+.lp-lines span:hover { background-position: 0 0; transform: translateX(8px); filter: drop-shadow(0 0 16px color-mix(in srgb, var(--to) 45%, transparent)); }
+@media (prefers-reduced-motion: reduce) { .lp-lines span { transition: none; } .lp-lines span:hover { transform: none; } }
+@media (forced-colors: active) { .lp-lines span { color: CanvasText; background: none; } }
 .lp h2 { max-width: 22ch; font-size: clamp(27px, 3.2vw, 38px); }
 .lp h3 { color: #fff; font-size: 18px; font-weight: 650; letter-spacing: -0.015em; }
 .lp small, .lp-small { color: var(--muted); font-size: 14px; }

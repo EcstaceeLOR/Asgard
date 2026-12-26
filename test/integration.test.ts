@@ -17,7 +17,7 @@ import { InstructionReader } from "../src/services/ai-reader.js";
 import { ManagerActionService, type ManagerAction } from "../src/services/manager-actions.js";
 import { createSorobanAdapter } from "../src/stellar/soroban.js";
 import { StellarExecutionError, type ManagerCall, type SorobanSettlementAdapter } from "../src/stellar/types.js";
-import { createReconciliationWorker } from "../src/services/reconciliation.js";
+import { createReconciliationWorker, ReconciliationWorker } from "../src/services/reconciliation.js";
 import type { Pool } from "pg";
 
 const enabled = process.env.ASGARD_INTEGRATION === "1";
@@ -548,6 +548,11 @@ test("the manager creates a budget, funds it, adds a payee and removes it, all s
   const before = await limits();
   let budgetId = "";
   await db.query("UPDATE users SET wallet_address = $2 WHERE id = $1", [user.id, wallet]);
+  // Left over from an earlier contract, which had already used the number the new budget gets.
+  const old = (await db.query<{ id: string }>(`
+    INSERT INTO allocations (treasury_id, allocation_key, name, soroban_allocation_id, limit_amount, status)
+    SELECT treasury_id, 'earlier_contract', 'Earlier contract', 91, 0, 'archived' FROM allocations WHERE id = $1 RETURNING id
+  `, [ids.alpha])).rows[0]?.id;
   try {
     await assert.rejects(sign({ ...budget, name: "project alpha" }), /already have a budget/);
     await assert.rejects(sign({ ...budget, maxPayment: 0n }), /largest single payment/);
@@ -563,6 +568,7 @@ test("the manager creates a budget, funds it, adds a payee and removes it, all s
     const created = calls.at(-1);
     assert.ok(created?.method === "create_budget");
     assert.equal(created.name, "marketing_ads");
+    assert.equal(created.allocationId, 91);
     budgetId = (await db.query<{ id: string }>("SELECT id FROM allocations WHERE name = 'Marketing & Ads'")).rows[0]?.id ?? "";
     assert.equal((await limits())[budgetId], amount(1_000));
     assert.equal((await limits())[ids.alpha], before[ids.alpha], "other budgets keep their money");
@@ -610,6 +616,34 @@ test("the manager creates a budget, funds it, adds a payee and removes it, all s
     await db.query("DELETE FROM recipients WHERE stellar_address = $1", [newcomer]);
     await db.query("UPDATE allocations SET limit_amount = $2 WHERE id = $1", [ids.alpha, before[ids.alpha]]);
     await db.query("UPDATE users SET wallet_address = $2 WHERE id = $1", [user.id, user.wallet_address]);
+  }
+});
+
+test("every event of one transaction is recorded, once", { skip: !enabled }, async () => {
+  assert.ok(pool);
+  const contractId = (await pool.query<{ id: string }>("SELECT soroban_contract_id AS id FROM treasury_accounts WHERE status = 'active' LIMIT 1")).rows[0]?.id;
+  assert.ok(contractId);
+  const saved = (await pool.query("SELECT * FROM reconciliation_cursors WHERE contract_id = $1", [contractId])).rows[0];
+  const event = (id: string) => ({ id, type: "contract", ledger: 50, transactionIndex: 1, operationIndex: 0, topic: [], value: null, txHash: "e".repeat(64) });
+  const rpc = {
+    getLatestLedger: async () => ({ sequence: 100 }),
+    getHealth: async () => ({ oldestLedger: 1 }),
+    getEvents: async () => ({ events: [event("test-event-1"), event("test-event-2")], cursor: "test" }),
+  };
+  const worker = new ReconciliationWorker(pool, rpc as never, contractId);
+  const rewind = () => pool?.query(`
+    INSERT INTO reconciliation_cursors (contract_id, next_ledger) VALUES ($1, 1)
+    ON CONFLICT (contract_id) DO UPDATE SET next_ledger = 1
+  `, [contractId]);
+  try {
+    await rewind();
+    assert.equal((await worker.runOnce()).eventsInserted, 2);
+    await rewind();
+    assert.equal((await worker.runOnce()).eventsInserted, 0, "seen again, but not recorded twice");
+  } finally {
+    await pool.query("DELETE FROM soroban_events WHERE event_id LIKE 'test-event-%'");
+    if (saved) await pool.query("UPDATE reconciliation_cursors SET next_ledger = $2, event_cursor = $3 WHERE contract_id = $1", [contractId, saved.next_ledger, saved.event_cursor]);
+    else await pool.query("DELETE FROM reconciliation_cursors WHERE contract_id = $1", [contractId]);
   }
 });
 
