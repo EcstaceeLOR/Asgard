@@ -11,7 +11,7 @@
 
 **Asgard makes sure every stablecoin payment comes out of the right budget.** You write *"Pay Dev Freelance 200 USDC for the Project Alpha website"*. Asgard finds the budget that should pay, puts the money on hold so nobody else can promise it, and pays on Stellar once the financial manager has agreed. A smart contract holds the money and refuses any payment that breaks the rules.
 
-It is for agencies, studios, NGOs and small teams that run several projects and pay people in stablecoins. It runs on Stellar Testnet, and you can look around without signing in.
+It is for agencies, studios, NGOs and small teams that run several projects and pay people in stablecoins. It runs on Stellar Testnet. You can look around a demo workspace without signing in, or connect a wallet and open your own.
 
 ![Asgard's home page. One request is checked against three budgets, and only Project Alpha fits](docs/images/landing.webp)
 
@@ -178,7 +178,7 @@ PORT=3001 npm run dev     # Windows PowerShell: $env:PORT=3001; npm run dev
 npm run web:dev
 ```
 
-Connect a Stellar wallet such as [Varial](https://www.varialwallet.com) (formerly Freighter) set to Testnet. On your computer, the first wallet to connect becomes the financial manager.
+Connect the [Varial](https://www.varialwallet.com) wallet (formerly Freighter) set to Testnet. On your computer, the first wallet to connect manages the demo workspace. Every other wallet opens a workspace of its own.
 
 This runs everything except the on-chain steps, which stop with a clear message. To make real test payments, [deploy your own contract](docs/DEPLOYMENT.md). The AI is optional too: without a key, built-in rules read the instructions. [`.env.example`](.env.example) lists every setting.
 
@@ -200,7 +200,9 @@ Every pull request and version tag also [deploys Asgard from scratch on Testnet]
 - **The agent and the server share one key.** The contract limits what that key can do.
 - **The AI is on a free Gemini plan.** When it is busy, built-in rules take over and need plainer wording. Google may use messages, and the names of payees, budgets and spending types, to improve its products.
 - **If the network fails while a payment is being sent,** it can stay "not confirmed". The money stays on hold until someone checks it.
-- **One organization per installation.** Anyone can view balances and payment history without signing in.
+- **The demo workspace is public and view only.** Anyone can see its balances and history. Only its financial manager can change it.
+- **Your own workspace is separate.** It has its own Stellar contract, which only your wallet manages, and the app shows its records only to you. Like everything on Stellar, the contract itself is public. Its test USDC is issued by our server and has no value.
+- **Only Varial is supported,** because the financial manager must be able to sign budgets and approvals.
 
 ## The Sustainable Development Goals it supports
 
