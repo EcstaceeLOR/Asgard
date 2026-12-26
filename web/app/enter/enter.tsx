@@ -28,17 +28,17 @@ export function EnterWorkspace() {
           <>
             <h1>Which workspace do you want to enter?</h1>
             <div className="enter-choices">
-              <button type="button" onClick={enterDemo} disabled={!hydrated}>
-                <span className="enter-icon"><Eye size={24} aria-hidden="true" /></span>
-                <strong>Demo workspace</strong>
-                <span>Look around a company that already has budgets, payees and payments. You can see everything but change nothing.</span>
-                <em>View only, no wallet needed <ArrowRight size={16} aria-hidden="true" /></em>
-              </button>
               <button type="button" className="enter-own" onClick={() => setOwn(true)} disabled={!hydrated}>
                 <span className="enter-icon"><Building2 size={24} aria-hidden="true" /></span>
                 <strong>Your own workspace</strong>
                 <span>Name your company, get free test money, and create budgets, add payees and make payments yourself.</span>
                 <em>Full access with your Stellar wallet <ArrowRight size={16} aria-hidden="true" /></em>
+              </button>
+              <button type="button" onClick={enterDemo} disabled={!hydrated}>
+                <span className="enter-icon"><Eye size={24} aria-hidden="true" /></span>
+                <strong>Demo workspace</strong>
+                <span>Look around a company that already has budgets, payees and payments. You can see everything but change nothing.</span>
+                <em>View only, no wallet needed <ArrowRight size={16} aria-hidden="true" /></em>
               </button>
             </div>
             <p className="enter-note">Both run on Stellar&apos;s test network, so no real money is involved. You can switch between them at any time.</p>

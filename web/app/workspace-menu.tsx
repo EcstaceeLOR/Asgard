@@ -30,11 +30,11 @@ export function WorkspaceMenu() {
       {open && (
         <div className="workspace-options" id="workspace-options">
           <p>Switch workspace</p>
-          <button type="button" aria-current={demo || undefined} onClick={demo ? () => setOpen(false) : enterDemo}>
-            <Eye size={17} aria-hidden="true" /><span><strong>Demo workspace</strong><small>View only</small></span>{demo && <Check size={16} aria-label="Open now" />}
-          </button>
           <button type="button" aria-current={!demo || undefined} onClick={demo ? openOwn : () => setOpen(false)}>
             <Building2 size={17} aria-hidden="true" /><span><strong>{ownName || "Your own workspace"}</strong><small>{ownName ? "Full access" : "Create it with your wallet"}</small></span>{!demo && <Check size={16} aria-label="Open now" />}
+          </button>
+          <button type="button" aria-current={demo || undefined} onClick={demo ? () => setOpen(false) : enterDemo}>
+            <Eye size={17} aria-hidden="true" /><span><strong>Demo workspace</strong><small>View only</small></span>{demo && <Check size={16} aria-label="Open now" />}
           </button>
           {!demo && (
             <div>
