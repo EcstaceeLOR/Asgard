@@ -614,6 +614,7 @@ test("the manager creates a budget, funds it, adds a payee and removes it, all s
       await db.query("DELETE FROM allocations WHERE id = $1", [budgetId]);
     }
     await db.query("DELETE FROM recipients WHERE stellar_address = $1", [newcomer]);
+    await db.query("DELETE FROM allocations WHERE id = $1", [old]);
     await db.query("UPDATE allocations SET limit_amount = $2 WHERE id = $1", [ids.alpha, before[ids.alpha]]);
     await db.query("UPDATE users SET wallet_address = $2 WHERE id = $1", [user.id, user.wallet_address]);
   }
