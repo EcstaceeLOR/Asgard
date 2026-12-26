@@ -4,6 +4,7 @@
 
 <p align="center">
   <a href="https://asgard-flax.vercel.app"><strong>Open the live app</strong></a> ·
+  <a href="https://youtu.be/-ij1zH9gxbU"><strong>Watch the demo (2 min 24 s)</strong></a> ·
   <a href="https://stellar.expert/explorer/testnet/contract/CA4IIB4EIYXCHWLMFLMYHYJBPUWVU7VJSMDVNIXNR2GUDLCBY42GH42R">See the contract on Stellar</a> ·
   <a href="docs/EVIDENCE.md">See every transaction</a>
 </p>
