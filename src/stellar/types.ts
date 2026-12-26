@@ -74,6 +74,9 @@ export interface SorobanSettlementAdapter {
   fail(requestId: Uint8Array, reason: string): Promise<StellarTransactionEvidence>;
 }
 
+/** Finds the adapter for an organization's contract. Null when the server has no key or there is no contract. */
+export type ContractSource<T = SorobanSettlementAdapter> = (contractId: string | null) => T | null;
+
 export interface ClassicPaymentInput {
   destination: string;
   amount: bigint;

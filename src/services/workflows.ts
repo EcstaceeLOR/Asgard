@@ -1,7 +1,7 @@
 import type { Pool, PoolClient } from "pg";
 import { ApiError } from "../api/errors.js";
 import { requestIdBytes } from "../stellar/soroban.js";
-import type { SorobanSettlementAdapter, StellarTransactionEvidence } from "../stellar/types.js";
+import type { ContractSource, StellarTransactionEvidence } from "../stellar/types.js";
 import type { UserRole } from "../domain/types.js";
 
 interface ActorRow {
@@ -19,6 +19,7 @@ interface ReservationContext {
   status: "reserved" | "released" | "consumed" | "expired" | "failed";
   payment_status: string;
   soroban_reservation_id: string | null;
+  soroban_contract_id: string | null;
   expires_at: Date | null;
 }
 
@@ -153,64 +154,49 @@ function toReservation(row: {
 export class WorkflowService {
   constructor(
     private readonly pool: Pool,
-    private readonly adapter: SorobanSettlementAdapter | null,
+    private readonly contracts: ContractSource,
   ) {}
 
-  async listApprovals(actorId: string): Promise<ApprovalQueueItem[]> {
-    const client = await this.pool.connect();
-    try {
-      const actor = await this.getActor(client, actorId);
-      if (actor.role !== "approver" && actor.role !== "admin") {
-        throw new ApiError(403, "FORBIDDEN", "Only approvers and admins can view the approval queue");
-      }
-      const result = await client.query(`
-        SELECT p.id, p.request_key, p.purpose, p.amount::text, p.status,
-          p.category_key, p.allocation_id, a.name AS allocation_name,
-          r.display_name AS recipient_name, ast.code AS asset_code, ast.decimals AS asset_decimals,
-          requester.display_name AS requested_by, p.created_at, p.expires_at, p.policy_result
-        FROM payment_requests p
-        JOIN treasury_accounts t ON t.id = p.treasury_id
-        LEFT JOIN allocations a ON a.id = p.allocation_id
-        JOIN recipients r ON r.id = p.recipient_id
-        JOIN assets ast ON ast.id = p.asset_id
-        JOIN users requester ON requester.id = p.requested_by
-        WHERE t.organization_id = $1 AND p.status IN ('pending_approval', 'approved')
-        ORDER BY p.status = 'approved', p.created_at ASC
-      `, [actor.organization_id]);
-      return result.rows.map(toApproval);
-    } finally {
-      client.release();
-    }
+  async listApprovals(organizationId: string): Promise<ApprovalQueueItem[]> {
+    const result = await this.pool.query(`
+      SELECT p.id, p.request_key, p.purpose, p.amount::text, p.status,
+        p.category_key, p.allocation_id, a.name AS allocation_name,
+        r.display_name AS recipient_name, ast.code AS asset_code, ast.decimals AS asset_decimals,
+        requester.display_name AS requested_by, p.created_at, p.expires_at, p.policy_result
+      FROM payment_requests p
+      JOIN treasury_accounts t ON t.id = p.treasury_id
+      LEFT JOIN allocations a ON a.id = p.allocation_id
+      JOIN recipients r ON r.id = p.recipient_id
+      JOIN assets ast ON ast.id = p.asset_id
+      JOIN users requester ON requester.id = p.requested_by
+      WHERE t.organization_id = $1 AND p.status IN ('pending_approval', 'approved')
+      ORDER BY p.status = 'approved', p.created_at ASC
+    `, [organizationId]);
+    return result.rows.map(toApproval);
   }
 
-  async listReservations(actorId: string, status?: string): Promise<ReservationRecord[]> {
-    const client = await this.pool.connect();
-    try {
-      const actor = await this.getActor(client, actorId);
-      const values: unknown[] = [actor.organization_id];
-      const statusClause = status ? " AND res.status = $2" : "";
-      if (status) values.push(status);
-      const result = await client.query(`
-        SELECT res.id, res.payment_request_id, p.request_key, p.purpose, res.amount::text,
-          res.status, p.status AS payment_status, res.allocation_id, a.name AS allocation_name,
-          r.display_name AS recipient_name, ast.code AS asset_code, ast.decimals AS asset_decimals,
-          res.soroban_reservation_id, res.reserved_at,
-          res.expires_at, res.released_at, res.release_reason,
-          COALESCE(s.stellar_transaction_hash, res.transaction_hash) AS transaction_hash
-        FROM reservations res
-        JOIN payment_requests p ON p.id = res.payment_request_id
-        JOIN treasury_accounts t ON t.id = p.treasury_id
-        JOIN allocations a ON a.id = res.allocation_id
-        JOIN recipients r ON r.id = p.recipient_id
-        JOIN assets ast ON ast.id = p.asset_id
-        LEFT JOIN settlements s ON s.payment_request_id = p.id
-        WHERE t.organization_id = $1${statusClause}
-        ORDER BY res.reserved_at DESC
-      `, values);
-      return result.rows.map(toReservation);
-    } finally {
-      client.release();
-    }
+  async listReservations(organizationId: string, status?: string): Promise<ReservationRecord[]> {
+    const values: unknown[] = [organizationId];
+    const statusClause = status ? " AND res.status = $2" : "";
+    if (status) values.push(status);
+    const result = await this.pool.query(`
+      SELECT res.id, res.payment_request_id, p.request_key, p.purpose, res.amount::text,
+        res.status, p.status AS payment_status, res.allocation_id, a.name AS allocation_name,
+        r.display_name AS recipient_name, ast.code AS asset_code, ast.decimals AS asset_decimals,
+        res.soroban_reservation_id, res.reserved_at,
+        res.expires_at, res.released_at, res.release_reason,
+        COALESCE(s.stellar_transaction_hash, res.transaction_hash) AS transaction_hash
+      FROM reservations res
+      JOIN payment_requests p ON p.id = res.payment_request_id
+      JOIN treasury_accounts t ON t.id = p.treasury_id
+      JOIN allocations a ON a.id = res.allocation_id
+      JOIN recipients r ON r.id = p.recipient_id
+      JOIN assets ast ON ast.id = p.asset_id
+      LEFT JOIN settlements s ON s.payment_request_id = p.id
+      WHERE t.organization_id = $1${statusClause}
+      ORDER BY res.reserved_at DESC
+    `, values);
+    return result.rows.map(toReservation);
   }
 
   async releaseReservation(actorId: string, reservationId: string, action: "cancel" | "expire"): Promise<ReservationRecord> {
@@ -222,7 +208,7 @@ export class WorkflowService {
       const result = await client.query<ReservationContext>(`
         SELECT res.id, res.payment_request_id, p.id AS payment_id, t.organization_id,
           p.requested_by, res.status, p.status AS payment_status,
-          res.soroban_reservation_id, res.expires_at
+          res.soroban_reservation_id, t.soroban_contract_id, res.expires_at
         FROM reservations res
         JOIN payment_requests p ON p.id = res.payment_request_id
         JOIN treasury_accounts t ON t.id = p.treasury_id
@@ -248,46 +234,41 @@ export class WorkflowService {
 
     // A hold that never reached Soroban only exists here, so there is nothing to release on-chain.
     if (!context.soroban_reservation_id) return this.persistRelease(actorId, context, action, null);
-    if (!this.adapter) throw new ApiError(503, "STELLAR_NOT_CONFIGURED", "STELLAR_SIGNER_SECRET is required before a reservation can be released");
+    const adapter = this.contracts(context.soroban_contract_id);
+    if (!adapter) throw new ApiError(503, "STELLAR_NOT_CONFIGURED", "STELLAR_SIGNER_SECRET is required before a reservation can be released");
     const requestBytes = requestIdBytes(context.payment_id);
     const evidence = action === "cancel"
-      ? await this.adapter.cancel(requestBytes)
-      : await this.adapter.expire(requestBytes);
+      ? await adapter.cancel(requestBytes)
+      : await adapter.expire(requestBytes);
     return this.persistRelease(actorId, context, action, evidence);
   }
 
-  async listAudit(actorId: string): Promise<AuditRecord[]> {
-    const client = await this.pool.connect();
-    try {
-      const actor = await this.getActor(client, actorId);
-      const result = await client.query(`
-        SELECT ae.id::text AS id, ae.entity_type, ae.entity_id::text, ae.event_type,
-          ae.source::text, u.display_name AS actor_name, ae.payload, ae.occurred_at
-        FROM audit_events ae
-        LEFT JOIN users u ON u.id = ae.actor_user_id
-        WHERE ae.organization_id = $1
-        UNION ALL
-        SELECT se.id::text, 'soroban_event', NULL, se.event_type, 'soroban', NULL,
-          se.payload, se.observed_at
-        FROM soroban_events se
-        JOIN treasury_accounts t ON t.id = se.treasury_id
-        WHERE t.organization_id = $1
-        ORDER BY occurred_at DESC
-        LIMIT 200
-      `, [actor.organization_id]);
-      return result.rows.map((row) => ({
-        id: row.id,
-        entityType: row.entity_type,
-        entityId: row.entity_id,
-        eventType: row.event_type,
-        source: row.source,
-        actorName: row.actor_name,
-        payload: row.payload,
-        occurredAt: row.occurred_at,
-      }));
-    } finally {
-      client.release();
-    }
+  async listAudit(organizationId: string): Promise<AuditRecord[]> {
+    const result = await this.pool.query(`
+      SELECT ae.id::text AS id, ae.entity_type, ae.entity_id::text, ae.event_type,
+        ae.source::text, u.display_name AS actor_name, ae.payload, ae.occurred_at
+      FROM audit_events ae
+      LEFT JOIN users u ON u.id = ae.actor_user_id
+      WHERE ae.organization_id = $1
+      UNION ALL
+      SELECT se.id::text, 'soroban_event', NULL, se.event_type, 'soroban', NULL,
+        se.payload, se.observed_at
+      FROM soroban_events se
+      JOIN treasury_accounts t ON t.id = se.treasury_id
+      WHERE t.organization_id = $1
+      ORDER BY occurred_at DESC
+      LIMIT 200
+    `, [organizationId]);
+    return result.rows.map((row) => ({
+      id: row.id,
+      entityType: row.entity_type,
+      entityId: row.entity_id,
+      eventType: row.event_type,
+      source: row.source,
+      actorName: row.actor_name,
+      payload: row.payload,
+      occurredAt: row.occurred_at,
+    }));
   }
 
   private async persistRelease(actorId: string, context: ReservationContext, action: "cancel" | "expire", evidence: StellarTransactionEvidence | null): Promise<ReservationRecord> {
@@ -314,7 +295,7 @@ export class WorkflowService {
     } finally {
       client.release();
     }
-    const records = await this.listReservations(actorId);
+    const records = await this.listReservations(context.organization_id);
     const result = records.find((item) => item.id === context.id);
     if (!result) throw new ApiError(500, "INTERNAL_ERROR", "Released reservation was not returned");
     return result;

@@ -3,12 +3,14 @@
 import { Check, Copy, RefreshCw, Wallet, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Directory, TreasuryOverview, asBigInt, formatMoney, stellarExplorerUrl } from "../../lib/api";
+import { TestMoneyButton } from "../getting-started";
 import { unallocated } from "./forms";
 
 /** All the money the contract holds, split into what budgets have claimed and what is still free. */
-export function TotalBalance({ overview, directory, onAdd, onRefresh }: {
+export function TotalBalance({ overview, directory, testMoney, onAdd, onRefresh }: {
   overview: TreasuryOverview;
   directory: Directory;
+  testMoney: boolean;
   /** Missing when the viewer cannot change budgets. */
   onAdd: (() => void) | undefined;
   onRefresh: () => void;
@@ -36,6 +38,7 @@ export function TotalBalance({ overview, directory, onAdd, onRefresh }: {
         <strong>{money(free)}</strong>
       </div>
       <div className="balance-actions">
+        {testMoney && <TestMoneyButton asset={asset} small={free > 0n} onAdded={onRefresh} />}
         <button type="button" className="btn btn-secondary btn-small" onClick={() => setReceiving(true)}><Wallet size={15} aria-hidden="true" />Receive money</button>
         {onAdd && free > 0n && <button type="button" className="btn btn-primary btn-small" onClick={onAdd}>Add to a budget</button>}
       </div>

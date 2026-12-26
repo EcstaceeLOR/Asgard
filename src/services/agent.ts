@@ -2,11 +2,12 @@ import type { Pool } from "pg";
 import { ApiError } from "../api/errors.js";
 import type { Directory, PaymentDraft } from "../domain/instruction.js";
 import type { AllocationSelection } from "../domain/types.js";
-import type { SorobanSettlementAdapter } from "../stellar/types.js";
+import type { ContractSource, SorobanSettlementAdapter } from "../stellar/types.js";
 import type { InstructionReader, Remaining } from "./ai-reader.js";
 import type { MandateScope } from "./manager-actions.js";
 import type { PaymentRequestMutationResult, PaymentRequestService } from "./payment-requests.js";
 import type { SettlementService } from "./settlement.js";
+import { contractOf } from "./workspaces.js";
 
 export interface AgentPaymentResult {
   paymentRequestId: string;
@@ -61,12 +62,13 @@ export class AgentService {
     private readonly reader: InstructionReader,
     private readonly payments: PaymentRequestService,
     private readonly settlements: SettlementService,
-    private readonly adapter: SorobanSettlementAdapter | null,
+    private readonly contracts: ContractSource,
   ) {}
 
-  async status(): Promise<{ reader: "model" | "built_in"; walletSigning: boolean; limits: AgentLimit[] }> {
-    const manager = await this.adapter?.manager().catch(() => null) ?? null;
-    return { reader: this.reader.mode, walletSigning: manager !== null, limits: manager ? await this.limits() : [] };
+  async status(organizationId: string): Promise<{ reader: "model" | "built_in"; walletSigning: boolean; limits: AgentLimit[] }> {
+    const adapter = this.contracts(await contractOf(this.pool, organizationId));
+    const manager = await adapter?.manager().catch(() => null) ?? null;
+    return { reader: this.reader.mode, walletSigning: manager !== null, limits: adapter && manager ? await this.limits(adapter, organizationId) : [] };
   }
 
   /** `only` lists the payees still waiting, when the other payments in the message were already carried out. */
@@ -133,8 +135,9 @@ export class AgentService {
     });
     const existing = await this.settlements.get(actorId, paymentRequest.id);
     if (!existing) {
-      if (!await this.adapter?.manager().catch(() => null)) return waiting("The agent has no signed spending limit.");
-      const limit = (await this.limits()).find((item) => item.allocationId === paymentRequest.allocationId);
+      const adapter = this.contracts(await contractOf(this.pool, workspace.organizationId));
+      if (!adapter || !await adapter.manager().catch(() => null)) return waiting("The agent has no signed spending limit.");
+      const limit = (await this.limits(adapter, workspace.organizationId)).find((item) => item.allocationId === paymentRequest.allocationId);
       if (!limit) return waiting(`The agent has no signed spending limit for ${budget}.`);
       if (!limit.active) return waiting(`The agent's spending limit for ${budget} has ended or is used up.`);
       if (limit.scope === "manager" && workspace.role !== "admin") {
@@ -152,14 +155,12 @@ export class AgentService {
   }
 
   /** Amounts come from the contract on every read, so this can never show a limit it would not honour. */
-  private async limits(): Promise<AgentLimit[]> {
-    const { adapter } = this;
-    if (!adapter) return [];
+  private async limits(adapter: SorobanSettlementAdapter, organizationId: string): Promise<AgentLimit[]> {
     const rows = await this.pool.query<{ allocation_id: string; soroban_allocation_id: number; scope: MandateScope; transaction_hash: string }>(`
       SELECT m.allocation_id, a.soroban_allocation_id, m.scope, m.transaction_hash
-      FROM agent_mandates m JOIN allocations a ON a.id = m.allocation_id
-      WHERE a.soroban_allocation_id IS NOT NULL ORDER BY a.name
-    `);
+      FROM agent_mandates m JOIN allocations a ON a.id = m.allocation_id JOIN treasury_accounts t ON t.id = a.treasury_id
+      WHERE t.organization_id = $1 AND a.soroban_allocation_id IS NOT NULL ORDER BY a.name
+    `, [organizationId]);
     const limits = await Promise.all(rows.rows.map(async (row): Promise<AgentLimit | null> => {
       const mandate = await adapter.mandate(row.soroban_allocation_id);
       if (!mandate || mandate.agent !== adapter.signerPublicKey()) return null;

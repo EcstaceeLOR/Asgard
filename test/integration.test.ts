@@ -1,10 +1,10 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
-import { Keypair, TransactionBuilder } from "@stellar/stellar-sdk";
+import { Keypair, StrKey, TransactionBuilder } from "@stellar/stellar-sdk";
 import { loadConfig } from "../src/config/env.js";
 import { createApiServer } from "../src/api/server.js";
 import { createDbPool } from "../src/db/client.js";
@@ -15,7 +15,9 @@ import { WorkflowService } from "../src/services/workflows.js";
 import { AgentService } from "../src/services/agent.js";
 import { InstructionReader } from "../src/services/ai-reader.js";
 import { ManagerActionService, type ManagerAction } from "../src/services/manager-actions.js";
-import { createSorobanAdapter } from "../src/stellar/soroban.js";
+import { createContractSource } from "../src/stellar/contracts.js";
+import { TestnetWorkspaceBuilder, type WorkspaceBuilder } from "../src/stellar/workspace-builder.js";
+import { WorkspaceService } from "../src/services/workspaces.js";
 import { StellarExecutionError, type ManagerCall, type SorobanSettlementAdapter } from "../src/stellar/types.js";
 import { createReconciliationWorker, ReconciliationWorker } from "../src/services/reconciliation.js";
 import type { Pool } from "pg";
@@ -91,6 +93,18 @@ function requestBody(requestKey: string, overrides: Record<string, unknown> = {}
   };
 }
 
+let failNextBuild = false;
+const fakeBuilder: WorkspaceBuilder = {
+  asset: { code: "USDC", issuer: Keypair.random().publicKey(), contractId: StrKey.encodeContract(Buffer.alloc(32, 9)), decimals: 7 },
+  testPayees: [{ name: "Dev Freelance", address: Keypair.random().publicKey() }],
+  contractIdFor: (id) => StrKey.encodeContract(createHash("sha256").update(id).digest()),
+  build: async () => {
+    if (failNextBuild) { failNextBuild = false; throw new Error("the network is down (expected by the test)"); }
+    return 5;
+  },
+  addTestMoney: async () => "d".repeat(64),
+};
+
 async function startApi(): Promise<void> {
   const config = loadConfig();
   pool = createDbPool(config.databaseUrl);
@@ -102,22 +116,22 @@ async function startApi(): Promise<void> {
   assert.equal(seedCheck.rows[0]?.organization_count, "1", "Database is not seeded: run npm run db:seed");
   assert.equal(seedCheck.rows[0]?.treasury_count, "1", "Database is not seeded: run npm run db:seed");
 
-  const adapter = createSorobanAdapter(
-    config.sorobanRpcUrl,
-    config.sorobanContractId,
-    config.stellarSignerSecret,
-    config.stellarNetwork,
-  );
-  const paymentRequestService = new PaymentRequestService(pool, adapter);
-  const settlementService = new SettlementService(pool, adapter);
+  const contracts = createContractSource(config.sorobanRpcUrl, config.stellarSignerSecret, config.stellarNetwork);
+  // Without a Stellar key, workspaces are built without a real contract.
+  const builder = config.stellarSignerSecret
+    ? new TestnetWorkspaceBuilder(contracts, Keypair.fromSecret(config.stellarSignerSecret).publicKey(), config.sorobanContractId, null)
+    : fakeBuilder;
+  const paymentRequestService = new PaymentRequestService(pool, contracts);
+  const settlementService = new SettlementService(pool, contracts);
   server = createApiServer({
     treasuryRepository: new TreasuryRepository(pool, { adminWallet: managerWallet.publicKey(), firstWalletIsAdmin: false }),
     auth: { sessionSecret: "integration-secret", trustUserHeader: true },
     paymentRequestService,
     settlementService,
-    workflowService: new WorkflowService(pool, adapter),
-    agentService: new AgentService(pool, new InstructionReader(null), paymentRequestService, settlementService, adapter),
-    managerActionService: new ManagerActionService(pool, adapter, paymentRequestService, settlementService),
+    workflowService: new WorkflowService(pool, contracts),
+    agentService: new AgentService(pool, new InstructionReader(null), paymentRequestService, settlementService, contracts),
+    managerActionService: new ManagerActionService(pool, contracts, paymentRequestService, settlementService),
+    workspaceService: new WorkspaceService(pool, builder, (error) => console.error(error)),
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -175,8 +189,11 @@ test("API workflow preserves policy evidence, authorization, idempotency, and ho
   assert.equal(replay.status, 200);
   assert.equal(success(replay).paymentRequest.id, createdData.paymentRequest.id);
 
-  const requesterApprovals = await api<unknown[]>("/api/v1/approvals", { actor: ids.requester });
-  failure(requesterApprovals, 403, "FORBIDDEN");
+  // Anyone may look at the demo without signing in, but changing it needs its manager.
+  const seen = success(await api<Array<{ id: string }>>("/api/v1/approvals"));
+  assert.ok(seen.some((item) => item.id === createdData.paymentRequest.id));
+  failure(await api("/api/v1/payment-requests", { method: "POST", body: requestBody(`${key}-visitor`) }), 401, "UNAUTHENTICATED");
+  failure(await api("/api/v1/agent/instructions", { method: "POST", body: { instructionId: randomUUID(), messages: ["Pay Dev Freelance 1 USDC for Alpha hosting"] } }), 401, "UNAUTHENTICATED");
   const queue = await api<Array<{ id: string; policyResult: { outcome: string } }>>("/api/v1/approvals", { actor: ids.admin });
   assert.equal(queue.status, 200);
   assert.equal(success(queue).find((item) => item.id === createdData.paymentRequest.id)?.policyResult.outcome, "pass");
@@ -389,21 +406,114 @@ test("only the financial manager's signed wallet becomes admin", { skip: !enable
     failure(await manager.replay(), 401, "UNAUTHENTICATED");
 
     const visitor = success(await login(visitorWallet));
-    assert.equal(visitor.role, "requester");
+    assert.notEqual(await organizationOf(visitor.actorId), ids.organization, "a visitor never joins the demo");
     assert.equal(success(await login(visitorWallet)).actorId, visitor.actorId);
 
     const rename = (token: string, name: string) => api<{ organization: { name: string } }>("/api/v1/organization", { token, method: "PATCH", body: { name } });
-    failure(await rename(visitor.token, "Taken over"), 403, "FORBIDDEN");
+    assert.equal((await rename(visitor.token, "Their own company")).status, 200);
+    assert.equal((await pool.query<{ name: string }>("SELECT name FROM organizations WHERE id = $1", [ids.organization])).rows[0]?.name, original.rows[0]?.name);
     failure(await rename(`${success(manager).token}x`, "Taken over"), 401, "SESSION_EXPIRED");
     failure(await rename(success(manager).token, "x"), 400, "INVALID_INPUT");
     assert.equal(success(await rename(success(manager).token, "Integration Workspace")).organization.name, "Integration Workspace");
 
-    await assert.rejects(pool.query("UPDATE users SET role = 'admin' WHERE id = $1", [visitor.actorId]), /users_one_admin_per_organization/);
+    await assert.rejects(pool.query("UPDATE users SET role = 'admin' WHERE id = $1", [ids.requester]), /users_one_admin_per_organization/);
   } finally {
     await pool.query("UPDATE organizations SET name = $2 WHERE id = $1", [ids.organization, original.rows[0]?.name]);
     await pool.query("UPDATE users SET wallet_address = NULL, wallet_name = NULL WHERE id = $1", [ids.admin]);
-    await pool.query("DELETE FROM users WHERE wallet_address = $1", [visitorWallet.publicKey()]);
+    await removeWorkspace(visitorWallet);
     await pool.query("DELETE FROM wallet_auth_challenges WHERE wallet_address = ANY($1)", [[managerWallet.publicKey(), visitorWallet.publicKey()]]);
+  }
+});
+
+async function organizationOf(actorId: string): Promise<string | undefined> {
+  return (await pool?.query<{ id: string }>("SELECT organization_id AS id FROM users WHERE id = $1", [actorId]))?.rows[0]?.id;
+}
+
+async function removeWorkspace(wallet: Keypair): Promise<void> {
+  assert.ok(pool);
+  const id = (await pool.query<{ id: string }>("SELECT organization_id AS id FROM users WHERE wallet_address = $1", [wallet.publicKey()])).rows[0]?.id;
+  if (!id || id === ids.organization) return;
+  await pool.query("DELETE FROM reconciliation_cursors WHERE contract_id IN (SELECT soroban_contract_id FROM treasury_accounts WHERE organization_id = $1)", [id]);
+  await pool.query("DELETE FROM audit_events WHERE organization_id = $1", [id]);
+  await pool.query("DELETE FROM organizations WHERE id = $1", [id]);
+}
+
+interface Workspace { name: string; state: string; testMoney: { timesLeft: number; payees: Array<{ name: string; address: string }> } | null }
+
+async function openWorkspace(actor: { token: string }, name: string): Promise<Workspace> {
+  let workspace = success(await api<Workspace>("/api/v1/workspace", { ...actor, method: "POST", body: { name } }));
+  for (let tries = 0; workspace.state === "setting_up" && tries < 120; tries += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    workspace = success(await api<Workspace>("/api/v1/workspace", actor));
+  }
+  return workspace;
+}
+
+test("a visitor's own workspace starts empty and is closed to everyone else", { skip: !enabled || process.env.ASGARD_LIVE_STELLAR === "1" }, async () => {
+  assert.ok(pool);
+  const [first, second, former] = [Keypair.random(), Keypair.random(), Keypair.random()];
+  // A wallet that joined the demo before visitors had workspaces.
+  const old = (await pool.query<{ id: string }>(`
+    INSERT INTO users (organization_id, email, display_name, role, wallet_address) VALUES ($1, 'former@example.test', 'Former', 'requester', $2) RETURNING id
+  `, [ids.organization, former.publicKey()])).rows[0]?.id;
+  try {
+    const session = success(await login(first));
+    const actor = { token: session.token };
+    assert.equal(session.role, "admin");
+    assert.equal(success(await api<Workspace>("/api/v1/workspace", actor)).state, "new");
+    failure(await api("/api/v1/treasury", actor), 409, "WORKSPACE_NOT_READY");
+    failure(await api("/api/v1/workspace", { ...actor, method: "POST", body: { name: "x" } }), 400, "INVALID_INPUT");
+    failure(await api("/api/v1/workspace/test-money", { ...actor, method: "POST" }), 409, "WORKSPACE_NOT_READY");
+
+    failNextBuild = true;
+    assert.equal((await openWorkspace(actor, "Arcadia Labs")).state, "failed");
+    const opened = await openWorkspace(actor, "Arcadia Labs");
+    assert.equal(opened.state, "ready");
+    assert.equal(opened.name, "Arcadia Labs");
+    assert.equal(success(await login(first)).actorId, session.actorId, "the same wallet comes back to the same workspace");
+
+    const mine = success(await api<{ organizationName: string; treasury: { id: string }; asset: { id: string }; allocations: unknown[] }>("/api/v1/treasury", actor));
+    assert.equal(mine.organizationName, "Arcadia Labs");
+    assert.equal(mine.allocations.length, 0);
+    const directory = success(await api<{ payees: unknown[]; categories: unknown[] }>("/api/v1/directory", actor));
+    assert.equal(directory.payees.length, 0);
+    assert.equal(directory.categories.length, 4);
+    assert.equal(success(await api<{ transactions: unknown[] }>("/api/v1/payment-history", actor)).transactions.length, 0);
+    assert.equal(success(await api<unknown[]>("/api/v1/reservations", actor)).length, 0);
+
+    // The demo, seen without signing in, is unchanged. Its records are out of reach from here.
+    const demo = success(await api<{ treasury: { id: string }; allocations: unknown[] }>("/api/v1/treasury"));
+    assert.equal(demo.treasury.id, ids.treasury);
+    assert.equal(demo.allocations.length, 3);
+    failure(await api(`/api/v1/allocations/${ids.alpha}`, actor), 404, "NOT_FOUND");
+    failure(await api("/api/v1/payment-requests", { ...actor, method: "POST", body: requestBody(`cross-${randomUUID()}`) }), 403, "FORBIDDEN");
+    failure(await api("/api/v1/payment-requests", {
+      ...actor, method: "POST", body: requestBody(`borrow-${randomUUID()}`, { treasuryId: mine.treasury.id, assetId: mine.asset.id }),
+    }), 404, "NOT_FOUND");
+    const demoPayment = success(await api<Array<{ paymentRequestId: string }>>("/api/v1/reservations"))[0]?.paymentRequestId;
+    assert.ok(demoPayment, "earlier tests left a hold in the demo");
+    failure(await api(`/api/v1/payment-requests/${demoPayment}`, actor), 403, "FORBIDDEN");
+
+    for (let left = 4; left >= 0; left -= 1) {
+      assert.equal((await api("/api/v1/workspace/test-money", { ...actor, method: "POST" })).status, 201);
+      assert.equal(success(await api<Workspace>("/api/v1/workspace", actor)).testMoney?.timesLeft, left);
+    }
+    failure(await api("/api/v1/workspace/test-money", { ...actor, method: "POST" }), 409, "LIMIT_REACHED");
+    failure(await api("/api/v1/workspace/test-money", { actor: ids.admin, method: "POST" }), 403, "FORBIDDEN");
+
+    const other = { token: success(await login(second)).token };
+    await openWorkspace(other, "Lumos");
+    assert.equal(success(await api<{ organizationName: string }>("/api/v1/treasury", other)).organizationName, "Lumos");
+    assert.ok(!JSON.stringify(success(await api("/api/v1/audit", other))).includes("Arcadia"));
+
+    const returned = success(await login(former));
+    assert.notEqual(returned.actorId, old);
+    assert.notEqual(await organizationOf(returned.actorId), ids.organization);
+    assert.equal((await pool.query("SELECT 1 FROM users WHERE id = $1", [old])).rowCount, 1, "their past requests keep their author");
+  } finally {
+    for (const wallet of [first, second, former]) await removeWorkspace(wallet);
+    await pool.query("DELETE FROM users WHERE id = $1", [old]);
+    await pool.query("DELETE FROM wallet_auth_challenges WHERE wallet_address = ANY($1)", [[first, second, former].map((wallet) => wallet.publicKey())]);
   }
 });
 
@@ -471,7 +581,7 @@ test("a backup amount changes only when the contract accepted the manager's sign
   assert.ok(pool);
   const db = pool;
   const floor = async () => (await db.query<{ floor: string }>("SELECT protected_reserve_floor::text AS floor FROM allocations WHERE id = $1", [ids.beta])).rows[0]?.floor;
-  const user = (await db.query<{ id: string; wallet_address: string | null }>("SELECT id, wallet_address FROM users WHERE role = 'admin' LIMIT 1")).rows[0];
+  const user = (await db.query<{ id: string; wallet_address: string | null }>("SELECT id, wallet_address FROM users WHERE id = $1", [ids.admin])).rows[0];
   assert.ok(user);
   const wallet = Keypair.random().publicKey();
   const original = await floor();
@@ -483,7 +593,7 @@ test("a backup amount changes only when the contract accepted the manager's sign
     submitSigned: () => send(),
     confirmed: async () => landed,
   } as unknown as SorobanSettlementAdapter;
-  const service = new ManagerActionService(db, fake, null as never, null as never);
+  const service = new ManagerActionService(db, () => fake, null as never, null as never);
   const change = async (value: number) => service.submit(user.id,
     (await service.prepare(user.id, { type: "set_backup_amount", allocationId: ids.beta, amount: BigInt(amount(value)), reason: "Late invoice" })).actionId, "signed");
   await db.query("UPDATE users SET wallet_address = $2 WHERE id = $1", [user.id, wallet]);
@@ -514,7 +624,7 @@ test("a backup amount changes only when the contract accepted the manager's sign
 test("the manager creates a budget, funds it, adds a payee and removes it, all signed", { skip: !enabled }, async () => {
   assert.ok(pool);
   const db = pool;
-  const user = (await db.query<{ id: string; wallet_address: string | null }>("SELECT id, wallet_address FROM users WHERE role = 'admin' LIMIT 1")).rows[0];
+  const user = (await db.query<{ id: string; wallet_address: string | null }>("SELECT id, wallet_address FROM users WHERE id = $1", [ids.admin])).rows[0];
   assert.ok(user);
   const wallet = Keypair.random().publicKey();
   const newcomer = Keypair.random().publicKey();
@@ -535,7 +645,7 @@ test("the manager creates a budget, funds it, adds a payee and removes it, all s
     unassignedAmount: async () => unallocated,
     canReceive: async () => canReceive,
   } as unknown as SorobanSettlementAdapter;
-  const service = new ManagerActionService(db, fake, null as never, null as never);
+  const service = new ManagerActionService(db, () => fake, null as never, null as never);
   const sign = async (action: ManagerAction) => service.submit(user.id, (await service.prepare(user.id, action)).actionId, "signed");
   const limits = async () => Object.fromEntries((await db.query<{ id: string; total: string }>(
     "SELECT id, limit_amount::text AS total FROM allocations WHERE status = 'active'",
@@ -661,12 +771,12 @@ test("an agent payment with an unknown outcome is not offered for approval again
       reserve: async () => evidence, agentPay: async () => { throw error; },
     } as unknown as SorobanSettlementAdapter;
     const key = `agent-unknown-${randomUUID()}`;
-    const { paymentRequest } = await new PaymentRequestService(pool, adapter).create(ids.requester, {
+    const { paymentRequest } = await new PaymentRequestService(pool, () => adapter).create(ids.requester, {
       requestKey: key, idempotencyKey: key, treasuryId: ids.treasury, assetId: ids.asset, allocationId: ids.beta,
       recipientId: ids.devRecipient, amount: 10_000_000n, purpose: "Unknown outcome", categoryKey: "development", expiresAt: null,
     });
     createdPaymentIds.push(paymentRequest.id);
-    assert.equal(await new SettlementService(pool, adapter).payUnderMandate(paymentRequest.id), handled);
+    assert.equal(await new SettlementService(pool, () => adapter).payUnderMandate(paymentRequest.id), handled);
     const stored: { rows: Array<{ status: string }> } = await pool.query("SELECT status FROM payment_requests WHERE id = $1", [paymentRequest.id]);
     assert.equal(stored.rows[0]?.status, status);
   }
@@ -733,4 +843,52 @@ test("live Stellar flow: only the manager's wallet approves, and the agent pays 
 
   const result = await createReconciliationWorker(pool, config.sorobanRpcUrl, config.sorobanContractId).runOnce();
   assert.ok(result.scannedTo >= result.scannedFrom);
+});
+
+test("live Stellar flow: a new wallet opens its own workspace and uses all of it", { skip: !enabled || process.env.ASGARD_LIVE_STELLAR !== "1" }, async (context: TestContext) => {
+  assert.ok(pool);
+  const wallet = Keypair.random();
+  const actor = { token: success(await login(wallet)).token };
+  const opened = await openWorkspace(actor, "Live test company");
+  assert.equal(opened.state, "ready");
+  const overview = async () => success(await api<{ treasury: { sorobanContractId: string }; allocations: Array<{ id: string; name: string; limitAmount: string; spentAmount: string }> }>("/api/v1/treasury", actor));
+  const free = async () => success(await api<{ contract: { unassignedAmount: string } | null }>("/api/v1/directory", actor)).contract?.unassignedAmount;
+  context.diagnostic(`Workspace contract ${(await overview()).treasury.sorobanContractId}`);
+  assert.equal(await free(), "0");
+
+  const added = success(await api<{ transactionHash: string }>("/api/v1/workspace/test-money", { ...actor, method: "POST" }));
+  context.diagnostic(`Test money ${added.transactionHash}`);
+  assert.equal(await free(), amount(10_000));
+
+  const sign = async (action: Record<string, unknown>) => {
+    const prepared = success(await api<{ actionId: string; transactionXdr: string; networkPassphrase: string }>("/api/v1/wallet-actions", { ...actor, method: "POST", body: action }));
+    const transaction = TransactionBuilder.fromXDR(prepared.transactionXdr, prepared.networkPassphrase);
+    transaction.sign(wallet);
+    return success(await api<{ transactionHash: string; settlement: { status: string } | null }>(
+      `/api/v1/wallet-actions/${prepared.actionId}`, { ...actor, method: "POST", body: { signedTransactionXdr: transaction.toXDR() } }));
+  };
+  await sign({ type: "create_budget", name: "Website", description: null, amount: amount(1_000), backupAmount: amount(100), maxPayment: amount(500), categoryKeys: ["development"], recipientIds: [] });
+  const budgetId = (await overview()).allocations[0]?.id ?? "";
+  const payee = opened.testMoney?.payees[0];
+  assert.ok(payee);
+  await sign({ type: "set_payee", name: payee.name, address: payee.address, allocationIds: [budgetId] });
+  await sign({ type: "add_money", allocationId: budgetId, amount: amount(500) });
+  assert.equal(await free(), amount(8_500));
+  await sign({ type: "grant_mandate", allocationId: budgetId, scope: "manager", maxPayment: amount(20), totalLimit: amount(50), expiresAt: new Date(Date.now() + 3_600_000).toISOString() });
+
+  const [paid] = (await instruct(actor, `Pay ${payee.name} 20 USDC for website development`)).payments ?? [];
+  assert.equal(paid?.outcome, "paid", JSON.stringify(paid));
+  context.diagnostic(`Agent payment in the new workspace ${paid?.explorerUrl}`);
+  const [waiting] = (await instruct(actor, `Pay ${payee.name} 30 USDC for website development`)).payments ?? [];
+  assert.equal(waiting?.outcome, "needs_approval");
+  const approved = await sign({ type: "approve_payment", paymentRequestId: waiting?.paymentRequestId });
+  assert.equal(approved.settlement?.status, "confirmed");
+  context.diagnostic(`Payment approved in the new workspace ${approved.transactionHash}`);
+  assert.equal((await overview()).allocations[0]?.spentAmount, amount(50));
+  // The main workspace knows nothing about any of this.
+  const demo = success(await api<{ allocations: Array<{ name: string }> }>("/api/v1/treasury"));
+  assert.ok(!demo.allocations.some((item) => item.name === "Website"));
+
+  const { contractId } = await createReconciliationWorker(pool, loadConfig().sorobanRpcUrl, (await overview()).treasury.sorobanContractId).runOnce();
+  assert.equal(contractId, (await overview()).treasury.sorobanContractId);
 });

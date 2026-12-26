@@ -4,8 +4,11 @@ import { createDbPool } from "./db/client.js";
 import { TreasuryRepository } from "./db/repositories/treasury.js";
 import { PaymentRequestService } from "./services/payment-requests.js";
 import { SettlementService } from "./services/settlement.js";
-import { createSorobanAdapter } from "./stellar/soroban.js";
-import { createReconciliationWorker } from "./services/reconciliation.js";
+import { Keypair } from "@stellar/stellar-sdk";
+import { createContractSource } from "./stellar/contracts.js";
+import { TestnetWorkspaceBuilder } from "./stellar/workspace-builder.js";
+import { WorkspaceService } from "./services/workspaces.js";
+import { reconcileWorkspaces } from "./services/reconciliation.js";
 import { WorkflowService } from "./services/workflows.js";
 import { AgentService } from "./services/agent.js";
 import { InstructionReader } from "./services/ai-reader.js";
@@ -24,16 +27,14 @@ function log(level: "info" | "error", event: string, details: Record<string, unk
 
 const config = loadConfig();
 const pool = createDbPool(config.databaseUrl);
-const sorobanAdapter = createSorobanAdapter(
-  config.sorobanRpcUrl,
-  config.sorobanContractId,
-  config.stellarSignerSecret,
-  config.stellarNetwork,
-  config.sorobanWasmHash,
-);
-const paymentRequestService = new PaymentRequestService(pool, sorobanAdapter);
-const settlementService = new SettlementService(pool, sorobanAdapter);
-const workflowService = new WorkflowService(pool, sorobanAdapter);
+const contracts = createContractSource(config.sorobanRpcUrl, config.stellarSignerSecret, config.stellarNetwork, config.sorobanWasmHash);
+// Free test money exists only on Testnet, so visitors can open workspaces only there.
+const workspaceBuilder = config.stellarSignerSecret && config.stellarNetwork === "testnet"
+  ? new TestnetWorkspaceBuilder(contracts, Keypair.fromSecret(config.stellarSignerSecret).publicKey(), config.sorobanContractId, config.sorobanWasmHash)
+  : null;
+const paymentRequestService = new PaymentRequestService(pool, contracts);
+const settlementService = new SettlementService(pool, contracts);
+const workflowService = new WorkflowService(pool, contracts);
 const server = createApiServer({
   treasuryRepository: new TreasuryRepository(pool, {
     adminWallet: config.adminWallet,
@@ -45,8 +46,11 @@ const server = createApiServer({
   paymentRequestService,
   settlementService,
   workflowService,
-  agentService: new AgentService(pool, new InstructionReader(config.aiProvider), paymentRequestService, settlementService, sorobanAdapter),
-  managerActionService: new ManagerActionService(pool, sorobanAdapter, paymentRequestService, settlementService),
+  agentService: new AgentService(pool, new InstructionReader(config.aiProvider), paymentRequestService, settlementService, contracts),
+  managerActionService: new ManagerActionService(pool, contracts, paymentRequestService, settlementService),
+  workspaceService: new WorkspaceService(pool, workspaceBuilder, (error, organizationId) => log("error", "workspace_setup_failed", {
+    organizationId, message: error instanceof Error ? error.message : String(error),
+  })),
   onUnexpectedError: (error, requestId) => log("error", "request_failed", {
     requestId, message: error instanceof Error ? error.message : String(error),
   }),
@@ -68,13 +72,17 @@ const server = createApiServer({
   },
 });
 
-const reconciliationWorker = config.stellarSignerSecret
-  ? createReconciliationWorker(pool, config.sorobanRpcUrl, config.sorobanContractId)
-  : null;
-const reconciliationTimer = reconciliationWorker
-  ? setInterval(() => void reconciliationWorker.runOnce().catch((error: unknown) => log("error", "reconciliation_failed", {
+let reconciling = false;
+async function reconcile(): Promise<void> {
+  if (reconciling) return;
+  reconciling = true;
+  await reconcileWorkspaces(pool, config.sorobanRpcUrl, config.sorobanContractId).catch((error: unknown) => log("error", "reconciliation_failed", {
     message: error instanceof Error ? error.message : String(error),
-  })), config.reconciliationIntervalMs)
+  }));
+  reconciling = false;
+}
+const reconciliationTimer = config.stellarSignerSecret
+  ? setInterval(() => void reconcile(), config.reconciliationIntervalMs)
   : null;
 reconciliationTimer?.unref();
 

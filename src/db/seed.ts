@@ -36,8 +36,8 @@ async function seed(): Promise<void> {
     await client.query("BEGIN");
 
     await client.query(`
-      INSERT INTO organizations (id, name, slug)
-      VALUES ($1, $2, $3)
+      INSERT INTO organizations (id, name, slug, is_demo)
+      VALUES ($1, $2, $3, true)
       ON CONFLICT (slug) DO UPDATE SET updated_at = now()
     `, [ids.organization, "NovaWorks Ltd.", "novaworks"]);
 

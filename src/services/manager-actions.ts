@@ -3,9 +3,10 @@ import type { Pool } from "pg";
 import { ApiError } from "../api/errors.js";
 import { requestIdBytes } from "../stellar/soroban.js";
 import { StellarExecutionError } from "../stellar/types.js";
-import type { ManagerCall, SorobanSettlementAdapter } from "../stellar/types.js";
+import type { ContractSource, ManagerCall, SorobanSettlementAdapter } from "../stellar/types.js";
 import { BudgetChangeService, type BudgetChange } from "./budget-changes.js";
 import type { PaymentRequestService } from "./payment-requests.js";
+import { contractOf } from "./workspaces.js";
 import type { SettlementRecord, SettlementService } from "./settlement.js";
 
 export type MandateScope = "manager" | "members";
@@ -51,7 +52,7 @@ export class ManagerActionService {
 
   constructor(
     private readonly pool: Pool,
-    private readonly adapter: SorobanSettlementAdapter | null,
+    private readonly contracts: ContractSource,
     private readonly payments: PaymentRequestService,
     private readonly settlements: SettlementService,
   ) {
@@ -128,10 +129,11 @@ export class ManagerActionService {
   }
 
   /** The total balance, the part no budget has claimed, and whether newer contract code is waiting for the manager. */
-  async contractState(): Promise<{ balance: bigint; unassignedAmount: bigint; updateWaiting: boolean } | null> {
-    if (!this.adapter) return null;
+  async contractState(organizationId: string): Promise<{ balance: bigint; unassignedAmount: bigint; updateWaiting: boolean } | null> {
+    const adapter = await this.adapterFor(organizationId);
+    if (!adapter) return null;
     const [balance, unassignedAmount, update] = await Promise.all([
-      this.adapter.balance(), this.adapter.unassignedAmount(), this.adapter.pendingUpdate(),
+      adapter.balance(), adapter.unassignedAmount(), adapter.pendingUpdate(),
     ]);
     return { balance, unassignedAmount, updateWaiting: update !== null };
   }
@@ -174,6 +176,10 @@ export class ManagerActionService {
     };
   }
 
+  private async adapterFor(organizationId: string): Promise<SorobanSettlementAdapter | null> {
+    return this.contracts(await contractOf(this.pool, organizationId));
+  }
+
   private async requireManager(actorId: string): Promise<{ adapter: SorobanSettlementAdapter; wallet: string; organizationId: string }> {
     const found = await this.pool.query<{ role: string; wallet_address: string | null; organization_id: string }>(
       "SELECT role, wallet_address, organization_id FROM users WHERE id = $1", [actorId],
@@ -181,13 +187,14 @@ export class ManagerActionService {
     const actor = found.rows[0];
     if (!actor) throw new ApiError(401, "UNAUTHENTICATED", "Connect your wallet to continue.");
     if (actor.role !== "admin") throw new ApiError(403, "FORBIDDEN", "Only the financial manager can do this");
-    const manager = await this.adapter?.manager() ?? null;
-    if (!this.adapter || !manager) {
+    const adapter = await this.adapterFor(actor.organization_id);
+    const manager = await adapter?.manager() ?? null;
+    if (!adapter || !manager) {
       throw new ApiError(409, "STELLAR_NOT_CONFIGURED", "This server is not connected to a contract with a financial manager");
     }
     if (actor.wallet_address !== manager) {
       throw new ApiError(403, "WRONG_WALLET", "Sign in with the wallet the contract knows as the financial manager");
     }
-    return { adapter: this.adapter, wallet: manager, organizationId: actor.organization_id };
+    return { adapter, wallet: manager, organizationId: actor.organization_id };
   }
 }

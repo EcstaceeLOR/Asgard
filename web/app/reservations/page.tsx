@@ -14,7 +14,7 @@ import {
 } from "../../lib/api";
 import { useWorkspace } from "../../lib/workspace";
 import { AppShell } from "../navigation";
-import { ErrorPanel, Header, LoadingPanel, SignInPanel, StatusPill } from "../components";
+import { ErrorPanel, Header, LoadingPanel, StatusPill } from "../components";
 
 const filters = [
   { value: "all", label: "All" },
@@ -26,7 +26,7 @@ const filters = [
 ];
 
 export default function ReservationsPage() {
-  const { actorId, hydrated } = useWorkspace();
+  const { role, hydrated } = useWorkspace();
   const [reservations, setReservations] = useState<ReservationRecord[] | null>(null);
   const [filter, setFilter] = useState("all");
   const [error, setError] = useState<string | null>(null);
@@ -49,12 +49,12 @@ export default function ReservationsPage() {
   useEffect(() => {
     setReservations(null);
     setLoadError(null);
-    if (!hydrated || !actorId) return;
+    if (!hydrated) return;
     void load(filter);
     function onRefresh() { void load(filter); }
     window.addEventListener("asgard:actor-updated", onRefresh);
     return () => window.removeEventListener("asgard:actor-updated", onRefresh);
-  }, [filter, hydrated, actorId]);
+  }, [filter, hydrated]);
 
   async function release(item: ReservationRecord, action: "cancel" | "expire") {
     const prompt = action === "cancel"
@@ -81,9 +81,6 @@ export default function ReservationsPage() {
 
   if (!hydrated) {
     return <AppShell><Header eyebrow="Asgard / Holds" title={title} subtitle={subtitle} /><LoadingPanel label="Loading payment holds…" /></AppShell>;
-  }
-  if (!actorId) {
-    return <AppShell><Header eyebrow="Asgard / Holds" title={title} subtitle={subtitle} /><SignInPanel what="payment holds" /></AppShell>;
   }
   if (!reservations && !loadError) {
     return <AppShell><Header eyebrow="Asgard / Holds" title={title} subtitle={subtitle} /><LoadingPanel label="Loading payment holds…" /></AppShell>;
@@ -128,7 +125,7 @@ export default function ReservationsPage() {
                 <StatusPill status={item.status} />
                 <span className="date-cell">{formatDateTime(item.reservedAt)}</span>
                 <div className="action-row compact-actions">
-                  {item.status === "reserved" && (
+                  {role === "admin" && item.status === "reserved" && (
                     <>
                       <button
                         type="button"

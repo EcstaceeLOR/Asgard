@@ -17,6 +17,8 @@ export interface WorkspaceSession {
   role: string;
   walletAddress: string;
   walletName: string | null;
+  /** False until the workspace has a name and its own contract. */
+  ready: boolean;
 }
 
 export interface OrganizationSummary {
@@ -94,6 +96,7 @@ interface SessionRow {
   organization_name: string;
   display_name: string;
   role: string;
+  ready: boolean;
 }
 
 interface AssetRow {
@@ -166,18 +169,18 @@ export class TreasuryRepository {
     private readonly adminPolicy: AdminPolicy = { adminWallet: undefined, firstWalletIsAdmin: false },
   ) {}
 
-  async getOverview(): Promise<TreasuryOverview> {
+  async getOverview(organizationId: string): Promise<TreasuryOverview> {
     const treasuryResult = await this.pool.query<TreasuryRow>(`
       SELECT t.id, t.organization_id, o.name AS organization_name, t.name, t.network,
              t.stellar_public_key, t.soroban_contract_id, t.status
       FROM treasury_accounts t
       JOIN organizations o ON o.id = t.organization_id
-      WHERE t.status = 'active'
+      WHERE t.status = 'active' AND t.organization_id = $1
       ORDER BY t.created_at ASC
       LIMIT 1
-    `);
+    `, [organizationId]);
     const treasuryRow = treasuryResult.rows[0];
-    if (!treasuryRow) throw new Error("No active treasury has been configured");
+    if (!treasuryRow) throw new ApiError(409, "WORKSPACE_NOT_READY", "This workspace has not been set up yet");
 
     const [assetResult, allocationResult] = await Promise.all([
       this.pool.query<AssetRow>(`
@@ -226,50 +229,48 @@ export class TreasuryRepository {
   }
 
   /**
-   * Maps a verified wallet to a workspace member. The financial manager's wallet takes
-   * the organization's single admin seat; every other wallet joins as a requester.
+   * Signs a verified wallet in as the financial manager of its organization. The demo belongs to one
+   * wallet. Any other wallet gets an organization of its own, so nobody signs in to the demo as a guest.
    */
   async connectWallet(walletAddress: string, walletName: string | null): Promise<WorkspaceSession> {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
-      const treasury = await client.query<{ organization_id: string }>(`
-        SELECT o.id AS organization_id
-        FROM treasury_accounts t JOIN organizations o ON o.id = t.organization_id
-        WHERE t.status = 'active'
-        ORDER BY t.created_at ASC LIMIT 1
-        FOR UPDATE OF o
-      `);
-      const organizationId = treasury.rows[0]?.organization_id;
-      if (!organizationId) throw new ApiError(409, "WORKSPACE_NOT_CONFIGURED", "No active treasury workspace is configured");
-
-      const member = (await client.query<{ id: string; role: string }>(
-        "SELECT id, role FROM users WHERE wallet_address = $1", [walletAddress],
-      )).rows[0];
-      const admin = (await client.query<{ id: string; wallet_address: string | null }>(
-        "SELECT id, wallet_address FROM users WHERE organization_id = $1 AND role = 'admin'", [organizationId],
-      )).rows[0];
-      const isAdmin = this.adminPolicy.adminWallet === walletAddress
-        || (this.adminPolicy.firstWalletIsAdmin && !member && admin?.wallet_address === null);
+      await client.query("SELECT pg_advisory_xact_lock(hashtext('asgard-connect'))");
+      const member = (await client.query<{ id: string; role: string; is_demo: boolean }>(`
+        SELECT u.id, u.role, o.is_demo FROM users u JOIN organizations o ON o.id = u.organization_id WHERE u.wallet_address = $1
+      `, [walletAddress])).rows[0];
+      const demoAdmin = (await client.query<{ id: string; wallet_address: string | null }>(`
+        SELECT u.id, u.wallet_address FROM users u JOIN organizations o ON o.id = u.organization_id WHERE o.is_demo AND u.role = 'admin'
+      `)).rows[0];
+      const ownsDemo = this.adminPolicy.adminWallet === walletAddress
+        || (this.adminPolicy.firstWalletIsAdmin && !member && demoAdmin?.wallet_address === null);
 
       let userId = member?.id;
-      if (isAdmin && admin && admin.id !== userId) {
+      if (ownsDemo && demoAdmin) {
+        if (demoAdmin.id !== userId) {
+          await client.query("UPDATE users SET wallet_address = NULL WHERE wallet_address = $1", [walletAddress]);
+          await client.query("UPDATE users SET wallet_address = $2 WHERE id = $1", [demoAdmin.id, walletAddress]);
+        }
+        userId = demoAdmin.id;
+      } else if (!member || (member.is_demo && member.role !== "admin")) {
+        // Wallets that used to join the demo keep their past requests there, but not their way in.
         await client.query("UPDATE users SET wallet_address = NULL WHERE wallet_address = $1", [walletAddress]);
-        await client.query("UPDATE users SET wallet_address = $2 WHERE id = $1", [admin.id, walletAddress]);
-        userId = admin.id;
-      } else if (!userId) {
+        const shortName = `${walletAddress.slice(0, 4)}…${walletAddress.slice(-4)}`;
         userId = (await client.query<{ id: string }>(`
+          WITH created AS (
+            INSERT INTO organizations (name, slug, setup_state) VALUES ('New workspace', 'workspace-' || gen_random_uuid(), 'new') RETURNING id
+          )
           INSERT INTO users (organization_id, email, display_name, role, wallet_address)
-          VALUES ($1, $2, $3, 'requester', $4)
+          SELECT id, $1, $2, 'admin', $3 FROM created
           RETURNING id
-        `, [organizationId, `${walletAddress.toLowerCase()}@wallet.asgard`,
-          `Wallet ${walletAddress.slice(0, 4)}…${walletAddress.slice(-4)}`, walletAddress])).rows[0]?.id;
+        `, [`${walletAddress.toLowerCase()}@wallet.asgard`, `Wallet ${shortName}`, walletAddress])).rows[0]?.id;
       }
       const session = (await client.query<SessionRow>(`
         UPDATE users u SET wallet_name = COALESCE($2, u.wallet_name)
         FROM organizations o
         WHERE u.id = $1 AND o.id = u.organization_id
-        RETURNING u.id, u.organization_id, o.name AS organization_name, u.display_name, u.role
+        RETURNING u.id, u.organization_id, o.name AS organization_name, u.display_name, u.role, o.setup_state = 'ready' AS ready
       `, [userId, walletName])).rows[0];
       if (!session) throw new ApiError(500, "INTERNAL_ERROR", "Wallet user could not be created");
       await client.query("COMMIT");
@@ -281,6 +282,7 @@ export class TreasuryRepository {
         role: session.role,
         walletAddress,
         walletName,
+        ready: session.ready,
       };
     } catch (error) {
       await client.query("ROLLBACK");
@@ -313,26 +315,26 @@ export class TreasuryRepository {
     return row;
   }
 
-  async listAllocations(): Promise<Allocation[]> {
+  async listAllocations(organizationId: string): Promise<Allocation[]> {
     const result = await this.pool.query<AllocationRow>(`
       SELECT id, treasury_id, allocation_key, name, description, soroban_allocation_id,
              limit_amount::text, protected_reserve_floor::text,
              reserved_amount::text, spent_amount::text, status
       FROM allocations
-      WHERE status <> 'archived'
+      WHERE status <> 'archived' AND treasury_id IN (SELECT id FROM treasury_accounts WHERE organization_id = $1)
       ORDER BY created_at ASC
-    `);
+    `, [organizationId]);
     return result.rows.map(mapAllocation);
   }
 
-  async getAllocationDetails(allocationId: string): Promise<AllocationDetails> {
+  async getAllocationDetails(organizationId: string, allocationId: string): Promise<AllocationDetails> {
     const allocationResult = await this.pool.query<AllocationRow>(`
       SELECT id, treasury_id, allocation_key, name, description, soroban_allocation_id,
              limit_amount::text, protected_reserve_floor::text,
              reserved_amount::text, spent_amount::text, status
       FROM allocations
-      WHERE id = $1
-    `, [allocationId]);
+      WHERE id = $1 AND treasury_id IN (SELECT id FROM treasury_accounts WHERE organization_id = $2)
+    `, [allocationId, organizationId]);
     const allocationRow = allocationResult.rows[0];
     if (!allocationRow) throw new ApiError(404, "NOT_FOUND", "Allocation was not found");
 
@@ -384,7 +386,7 @@ export class TreasuryRepository {
     };
   }
 
-  async getDirectory(): Promise<Directory> {
+  async getDirectory(organizationId: string): Promise<Directory> {
     const [payees, categories] = await Promise.all([
       this.pool.query<{ id: string; displayName: string; stellarAddress: string; allocationIds: string[] }>(`
         SELECT r.id, r.display_name AS "displayName", r.stellar_address AS "stellarAddress",
@@ -392,16 +394,19 @@ export class TreasuryRepository {
         FROM recipients r
         LEFT JOIN allocation_recipients ar ON ar.recipient_id = r.id
         LEFT JOIN allocations a ON a.id = ar.allocation_id AND a.status <> 'archived'
-        WHERE r.approved
+        WHERE r.approved AND r.treasury_id IN (SELECT id FROM treasury_accounts WHERE organization_id = $1)
         GROUP BY r.id
         ORDER BY r.display_name
-      `),
-      this.pool.query<Directory["categories"][number]>("SELECT key, name, description FROM expense_categories ORDER BY name"),
+      `, [organizationId]),
+      this.pool.query<Directory["categories"][number]>(`
+        SELECT key, name, description FROM expense_categories
+        WHERE treasury_id IN (SELECT id FROM treasury_accounts WHERE organization_id = $1) ORDER BY name
+      `, [organizationId]),
     ]);
     return { payees: payees.rows, categories: categories.rows };
   }
 
-  async getActivity(): Promise<TreasuryActivity> {
+  async getActivity(organizationId: string): Promise<TreasuryActivity> {
     const [transactionsResult, monthsResult] = await Promise.all([
       this.pool.query<{
         id: string;
@@ -422,9 +427,10 @@ export class TreasuryRepository {
         LEFT JOIN allocations a ON a.id = p.allocation_id
         JOIN recipients r ON r.id = p.recipient_id
         LEFT JOIN settlements s ON s.payment_request_id = p.id
+        WHERE p.treasury_id IN (SELECT id FROM treasury_accounts WHERE organization_id = $1)
         ORDER BY occurred_at DESC
         LIMIT 20
-      `),
+      `, [organizationId]),
       this.pool.query<{ month: string; settled_amount: string; committed_amount: string }>(`
         WITH months AS (
           SELECT generate_series(
@@ -438,7 +444,8 @@ export class TreasuryRepository {
           COALESCE(SUM(CASE WHEN p.status IN ('approved', 'reserved', 'settling') THEN p.amount ELSE 0 END), 0)::text AS committed_amount
         FROM months m
         LEFT JOIN payment_requests p
-          ON p.created_at >= m.month AND p.created_at < m.month + interval '1 month'
+          ON p.treasury_id IN (SELECT id FROM treasury_accounts WHERE organization_id = $1)
+          AND p.created_at >= m.month AND p.created_at < m.month + interval '1 month'
           -- Moving the treasury to its own account is not spending.
           AND NOT EXISTS (
             SELECT 1 FROM recipients r JOIN treasury_accounts t ON t.id = r.treasury_id
@@ -446,7 +453,7 @@ export class TreasuryRepository {
           )
         GROUP BY m.month
         ORDER BY m.month ASC
-      `),
+      `, [organizationId]),
     ]);
     return {
       transactions: transactionsResult.rows.map((row) => ({

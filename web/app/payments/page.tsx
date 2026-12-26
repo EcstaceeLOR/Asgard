@@ -29,7 +29,7 @@ interface PaymentResult {
 const newKey = () => `ui-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
 export default function PaymentsPage() {
-  const { actorId, wallet } = useWorkspace();
+  const { actorId } = useWorkspace();
   const [overview, setOverview] = useState<TreasuryOverview | null>(null);
   const [allDetails, setAllDetails] = useState<AllocationDetails[]>([]);
   const [detailsLoading, setDetailsLoading] = useState(false);
@@ -141,7 +141,7 @@ export default function PaymentsPage() {
     );
   }
 
-  const hasActor = Boolean(actorId || wallet);
+  const hasActor = Boolean(actorId);
 
   return (
     <AppShell>
@@ -173,6 +173,7 @@ export default function PaymentsPage() {
               <span>Who to pay</span>
               <select className="input" value={recipientId} onChange={(event) => setRecipientId(event.target.value)} required disabled={detailsLoading}>
                 {detailsLoading && <option value="">Loading people…</option>}
+                {!detailsLoading && recipients.length === 0 && <option value="">Nobody yet. Add a payee on Budgets.</option>}
                 {recipients.map((recipient) => (
                   <option key={recipient.id} value={recipient.id}>
                     {recipient.displayName}{recipient.approved ? " · OK to pay" : " · not on the list"}
@@ -191,6 +192,7 @@ export default function PaymentsPage() {
               <span>Type of spending</span>
               <select className="input" value={categoryKey} onChange={(event) => setCategoryKey(event.target.value)} required disabled={detailsLoading}>
                 {detailsLoading && <option value="">Loading types…</option>}
+                {!detailsLoading && categories.length === 0 && <option value="">Create a budget first</option>}
                 {categories.map((category) => (
                   <option key={category.key} value={category.key}>{category.name}</option>
                 ))}
@@ -209,7 +211,7 @@ export default function PaymentsPage() {
           {!hasActor && (
             <div className="inline-note">
               <CircleAlert size={15} aria-hidden="true" />
-              <span>Connect your wallet to sign in before sending a request.</span>
+              <span>You can try the form, but sending is switched off in the demo. <Link href="/enter?own">Pay from your own workspace</Link></span>
             </div>
           )}
           <div className="form-actions">

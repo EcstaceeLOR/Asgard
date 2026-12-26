@@ -3,6 +3,7 @@
 import { Hourglass } from "lucide-react";
 import { useState } from "react";
 import { Allocation, Directory, TreasuryOverview, allocationAvailable, asBigInt, formatMoney, parseMoneyInput, parseMoneyOrZero } from "../../lib/api";
+import { useWorkspace } from "../../lib/workspace";
 import { Choices, Done, SignedForm } from "./dialog";
 
 interface FormProps {
@@ -136,7 +137,9 @@ export function AddMoneyForm({ overview, directory, budget, onClose, onDone }: F
   );
 }
 
-export function PayeeForm({ overview, payee, onClose, onDone }: Omit<FormProps, "directory"> & { payee: Directory["payees"][number] | null }) {
+export function PayeeForm({ overview, directory, payee, onClose, onDone }: FormProps & { payee: Directory["payees"][number] | null }) {
+  const { workspace } = useWorkspace();
+  const practice = payee ? [] : workspace?.testMoney?.payees.filter((item) => !directory.payees.some((known) => known.stellarAddress === item.address)) ?? [];
   const [name, setName] = useState(payee?.displayName ?? "");
   const [address, setAddress] = useState(payee?.stellarAddress ?? "");
   const [budgets, setBudgets] = useState<string[]>(payee?.allocationIds ?? []);
@@ -152,6 +155,15 @@ export function PayeeForm({ overview, payee, onClose, onDone }: Omit<FormProps, 
       onDone={onDone}
       build={() => ({ type: "set_payee", name: name.trim(), address: address.trim(), allocationIds: budgets })}
     >
+      {practice.length > 0 && (
+        <div className="practice-payees">
+          <p>Nobody to pay yet? Use a practice payee that can already receive your test money.</p>
+          {practice.map((item) => (
+            <button key={item.address} type="button" className="btn btn-secondary btn-tiny" aria-pressed={address === item.address}
+              onClick={() => { setName(item.name); setAddress(item.address); }}>{item.name}</button>
+          ))}
+        </div>
+      )}
       <label className="field"><span>Name</span>
         <input className="input" value={name} maxLength={60} placeholder="For example, Ada Prints" onChange={(event) => setName(event.target.value)} required />
       </label>

@@ -90,7 +90,7 @@ export default function BudgetsPage() {
       {isManager && directory?.contract?.updateWaiting && <ContractUpdate onDone={finish} />}
 
       {directory && (
-        <TotalBalance overview={overview} directory={directory} onRefresh={reload} onAdd={canEdit && selected ? () => setForm({ kind: "add-money" }) : undefined} />
+        <TotalBalance overview={overview} directory={directory} onRefresh={reload} testMoney={isManager} onAdd={canEdit && selected ? () => setForm({ kind: "add-money" }) : undefined} />
       )}
 
       <div className="allocation-layout">
@@ -100,7 +100,6 @@ export default function BudgetsPage() {
               <h2>Your budgets ({allocations.length})</h2>
               <p>{money(total)} given to them so far</p>
             </div>
-            {!canEdit && <Link href="/payments" className="btn btn-secondary btn-small"><Plus size={15} aria-hidden="true" />Make a payment</Link>}
             {canEdit && (
               <div className="toolbar-actions">
                 <button type="button" className="btn btn-primary btn-small" onClick={() => setForm({ kind: "budget" })}>
@@ -109,6 +108,9 @@ export default function BudgetsPage() {
               </div>
             )}
           </div>
+          {allocations.length === 0 && (
+            <div className="empty-state"><FolderKanban size={24} aria-hidden="true" /><strong>No budgets yet</strong><p>Create one for each project or team, so their money stays separate.</p></div>
+          )}
           <div className="budget-cards">
             {allocations.map((item) => {
               const limit = asBigInt(item.limitAmount);
@@ -186,14 +188,14 @@ export default function BudgetsPage() {
       </div>
 
       {directory && (
-        <section className="panel panel-pad payees">
+        <section className="panel panel-pad payees" id="payees">
           <div className="panel-heading">
             <div>
               <h2>People you can pay ({directory.payees.length})</h2>
               <p>Asgard refuses payments to anyone who is not on this list.</p>
             </div>
             {canEdit && (
-              <button type="button" className="btn btn-primary btn-small" onClick={() => setForm({ kind: "payee", payee: null })}>
+              <button type="button" className="btn btn-primary btn-small" disabled={allocations.length === 0} onClick={() => setForm({ kind: "payee", payee: null })}>
                 <UserPlus size={15} aria-hidden="true" />Add payee
               </button>
             )}
@@ -226,7 +228,7 @@ export default function BudgetsPage() {
                 </li>
               ))}
             </ul>
-          ) : <div className="empty-state"><Users size={24} aria-hidden="true" /><strong>No payees yet</strong><p>Add the first person or company you want to pay.</p></div>}
+          ) : <div className="empty-state"><Users size={24} aria-hidden="true" /><strong>No payees yet</strong><p>{allocations.length ? "Add the first person or company you want to pay." : "Create a budget first, then add who it can pay."}</p></div>}
         </section>
       )}
 
@@ -234,7 +236,7 @@ export default function BudgetsPage() {
       {form?.kind === "add-money" && directory && selected && <AddMoneyForm overview={overview} directory={directory} budget={selected} onClose={() => setForm(null)} onDone={finish} />}
       {form?.kind === "remove-budget" && selected && <RemoveBudgetForm overview={overview} budget={selected} onClose={() => setForm(null)} onDone={finish} />}
       {form?.kind === "remove-payee" && <RemovePayeeForm payee={form.payee} onClose={() => setForm(null)} onDone={finish} />}
-      {form?.kind === "payee" && <PayeeForm overview={overview} payee={form.payee} onClose={() => setForm(null)} onDone={finish} />}
+      {form?.kind === "payee" && directory && <PayeeForm overview={overview} directory={directory} payee={form.payee} onClose={() => setForm(null)} onDone={finish} />}
     </AppShell>
   );
 }

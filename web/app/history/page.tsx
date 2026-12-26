@@ -12,7 +12,7 @@ import {
 } from "../../lib/api";
 import { useWorkspace } from "../../lib/workspace";
 import { AppShell } from "../navigation";
-import { ErrorPanel, Header, LoadingPanel, SignInPanel } from "../components";
+import { ErrorPanel, Header, LoadingPanel } from "../components";
 
 function humanize(value: string): string {
   const text = value
@@ -61,7 +61,7 @@ function csvValue(value: unknown): string {
 }
 
 export default function ActivityPage() {
-  const { actorId, hydrated } = useWorkspace();
+  const { hydrated } = useWorkspace();
   const [events, setEvents] = useState<AuditRecord[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -81,13 +81,8 @@ export default function ActivityPage() {
 
   useEffect(() => {
     if (!hydrated) return;
-    if (!actorId) {
-      setEvents(null);
-      setLoadError(null);
-      return;
-    }
     void load();
-  }, [hydrated, actorId, retry]);
+  }, [hydrated, retry]);
 
   const sources = useMemo(() => Array.from(new Set((events || []).map((event) => event.source))), [events]);
   const filtered = useMemo(() => {
@@ -127,9 +122,6 @@ export default function ActivityPage() {
 
   if (!hydrated) {
     return <AppShell><Header eyebrow="Asgard / History" title={title} subtitle={subtitle} /><LoadingPanel label="Loading history…" /></AppShell>;
-  }
-  if (!actorId) {
-    return <AppShell><Header eyebrow="Asgard / History" title={title} subtitle={subtitle} /><SignInPanel what="your history" /></AppShell>;
   }
   if (!events && !loadError) {
     return <AppShell><Header eyebrow="Asgard / History" title={title} subtitle={subtitle} /><LoadingPanel label="Loading history…" /></AppShell>;

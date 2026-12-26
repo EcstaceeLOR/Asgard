@@ -68,12 +68,12 @@ export default function HomePage() {
               financial manager approves.
             </p>
             <div className="lp-actions">
-              <Link href="/dashboard" className="btn btn-primary btn-large">
+              <Link href="/enter" className="btn btn-primary btn-large">
                 Enter the workspace <ArrowRight size={17} aria-hidden="true" />
               </Link>
               <a href="#how-it-works" className="btn btn-secondary btn-large">See how it works</a>
             </div>
-            <p className="lp-small">Look around without signing in. The demo runs on Stellar&apos;s test network, so no real money is involved.</p>
+            <p className="lp-small">Look around the demo without signing in, or open a workspace of your own with free test money. Everything runs on Stellar&apos;s test network, so no real money is involved.</p>
           </div>
 
           <figure className="lp-example">
@@ -149,10 +149,10 @@ export default function HomePage() {
         <section className="lp-section lp-close">
           <h2>Try it with a test wallet</h2>
           <p className="lp-lead">
-            Connect a Stellar wallet set to Testnet and request a payment. You join as a requester, and signing in never
-            moves money or asks for your secret key.
+            Connect a Stellar wallet set to Testnet, name your company and get free test money. Then create budgets, add
+            payees and approve payments yourself. Signing in never moves money or asks for your secret key.
           </p>
-          <Link href="/payments" className="btn btn-primary btn-large">Request a payment <ArrowRight size={17} aria-hidden="true" /></Link>
+          <Link href="/enter" className="btn btn-primary btn-large">Enter the workspace <ArrowRight size={17} aria-hidden="true" /></Link>
         </section>
       </main>
 

@@ -17,7 +17,6 @@ export function AgentLimits({ status, overview, onChanged }: { status: AgentStat
   const [each, setEach] = useState("");
   const [total, setTotal] = useState("");
   const [until, setUntil] = useState(() => inDays(7));
-  const [scope, setScope] = useState<"manager" | "members">("manager");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -42,7 +41,7 @@ export function AgentLimits({ status, overview, onChanged }: { status: AgentStat
   function grant(event: FormEvent) {
     event.preventDefault();
     void run(() => signManagerAction({
-      type: "grant_mandate", allocationId, scope,
+      type: "grant_mandate", allocationId, scope: "manager",
       maxPayment: parseMoneyInput(each, decimals), totalLimit: parseMoneyInput(total, decimals),
       expiresAt: new Date(`${until}T23:59:59`).toISOString(),
     }), `Limit signed. The agent can now pay from ${chosen} within it.`);
@@ -96,12 +95,6 @@ export function AgentLimits({ status, overview, onChanged }: { status: AgentStat
           </div>
           <label className="field"><span>Last day</span>
             <input className="input" type="date" min={inDays(0)} value={until} onChange={(event) => setUntil(event.target.value)} required />
-          </label>
-          <label className="field"><span>Whose instructions may use it</span>
-            <select className="input" value={scope} onChange={(event) => setScope(event.target.value as "manager" | "members")}>
-              <option value="manager">Only mine</option>
-              <option value="members">Anyone who joins this workspace</option>
-            </select>
           </label>
           <button type="submit" className="btn btn-primary btn-full" disabled={busy}>
             {busy && <Loader2 size={15} className="spin" aria-hidden="true" />}{busy ? "Waiting for your wallet…" : chosen ? `Sign limit for ${chosen}` : "Sign limit with my wallet"}

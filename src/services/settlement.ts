@@ -3,7 +3,7 @@ import { ApiError } from "../api/errors.js";
 import type { PaymentRequestStatus, SettlementStatus, UserRole } from "../domain/types.js";
 import { requestIdBytes, settlementReferenceBytes } from "../stellar/soroban.js";
 import { StellarExecutionError } from "../stellar/types.js";
-import type { SorobanSettlementAdapter, StellarTransactionEvidence } from "../stellar/types.js";
+import type { ContractSource, SorobanSettlementAdapter, StellarTransactionEvidence } from "../stellar/types.js";
 
 interface SettlementContextRow {
   payment_id: string;
@@ -109,7 +109,7 @@ function safePayload(value: unknown): unknown {
 export class SettlementService {
   constructor(
     private readonly pool: Pool,
-    private readonly adapter: SorobanSettlementAdapter | null,
+    private readonly contracts: ContractSource,
   ) {}
 
   async execute(actorId: string, paymentRequestId: string, idempotencyKey: string): Promise<SettlementMutationResult> {
@@ -164,21 +164,22 @@ export class SettlementService {
       client.release();
     }
 
-    if (!this.adapter) {
-      return this.fail(
-        paymentRequestId,
-        settlement.id,
-        "STELLAR_NOT_CONFIGURED",
-        "STELLAR_SIGNER_SECRET is required before a live settlement can be submitted",
-        false,
-      );
-    }
     if (context.soroban_contract_id === null || context.soroban_allocation_id === null || context.allocation_id === null) {
       return this.fail(
         paymentRequestId,
         settlement.id,
         "SOROBAN_MAPPING_MISSING",
         "The payment allocation must be mapped to a deployed Soroban treasury contract",
+        false,
+      );
+    }
+    const adapter = this.contracts(context.soroban_contract_id);
+    if (!adapter) {
+      return this.fail(
+        paymentRequestId,
+        settlement.id,
+        "STELLAR_NOT_CONFIGURED",
+        "STELLAR_SIGNER_SECRET is required before a live settlement can be submitted",
         false,
       );
     }
@@ -194,7 +195,7 @@ export class SettlementService {
     try {
       const alreadyHeld = context.hold_soroban_id !== null && context.hold_transaction_hash !== null;
       if (expiresAt.getTime() <= Date.now()) {
-        if (alreadyHeld) await this.adapter.expire(requestBytes);
+        if (alreadyHeld) await adapter.expire(requestBytes);
         return this.fail(paymentRequestId, settlement.id, "PAYMENT_EXPIRED", "Payment request expiry is in the past", false);
       }
       if (alreadyHeld) {
@@ -203,8 +204,8 @@ export class SettlementService {
         reserved = true;
         await this.linkHold(settlement.id, reservationEvidence.transactionHash);
       } else {
-        reservationEvidence = await this.adapter.reserve({
-          requester: this.adapter.signerPublicKey(),
+        reservationEvidence = await adapter.reserve({
+          requester: adapter.signerPublicKey(),
           requestId: requestBytes,
           allocationId: context.soroban_allocation_id,
           recipient: context.recipient_address,
@@ -218,15 +219,15 @@ export class SettlementService {
 
       stage = "approve";
       const approvedByWallet = context.approval_transaction_hash !== null
-        || await this.adapter.reservationStatus(requestBytes) === "Approved";
+        || await adapter.reservationStatus(requestBytes) === "Approved";
       approvalEvidence = approvedByWallet
         ? { transactionHash: context.approval_transaction_hash ?? "", ledger: null, explorerUrl: "", events: [] }
-        : await this.adapter.approve(requestBytes);
+        : await adapter.approve(requestBytes);
       approved = true;
       if (approvalEvidence.transactionHash) await this.updateSettlementEvidence(settlement.id, { approvalTransactionHash: approvalEvidence.transactionHash });
 
       stage = "settle";
-      settlementEvidence = await this.adapter.settle(requestBytes, settlementReferenceBytes(paymentRequestId));
+      settlementEvidence = await adapter.settle(requestBytes, settlementReferenceBytes(paymentRequestId));
       await this.confirm(paymentRequestId, settlement.id, BigInt(context.amount), reservationEvidence, approvalEvidence, settlementEvidence);
       return { settlement: await this.getSettlementRecord(settlement.id), idempotent: false };
     } catch (error) {
@@ -261,8 +262,8 @@ export class SettlementService {
       let releaseError: Error | null = null;
       if (reserved) {
         try {
-          if (approved) await this.adapter.fail(requestBytes, "settlement_failed");
-          else await this.adapter.cancel(requestBytes);
+          if (approved) await adapter.fail(requestBytes, "settlement_failed");
+          else await adapter.cancel(requestBytes);
         } catch (cleanupError) {
           releaseError = cleanupError instanceof Error ? cleanupError : new Error(String(cleanupError));
         }
@@ -279,16 +280,20 @@ export class SettlementService {
    * request waiting for approval, when the contract does not allow it.
    */
   async payUnderMandate(paymentRequestId: string): Promise<boolean> {
-    const { adapter } = this;
-    if (!adapter) return false;
     const client = await this.pool.connect();
     let context: SettlementContextRow;
     let settlementId: string;
+    let adapter: SorobanSettlementAdapter | null;
     try {
       await client.query("BEGIN");
       context = await this.getContext(client, paymentRequestId, true);
       if (context.payment_status !== "pending_approval" || context.hold_status !== "reserved"
         || context.hold_soroban_id === null || context.hold_transaction_hash === null) {
+        await client.query("ROLLBACK");
+        return false;
+      }
+      adapter = this.contracts(context.soroban_contract_id);
+      if (!adapter) {
         await client.query("ROLLBACK");
         return false;
       }

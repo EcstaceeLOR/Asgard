@@ -202,7 +202,23 @@ export class AsgardApiError extends Error {
   }
 }
 
+/** A visitor's own workspace. */
+export interface WorkspaceStatus {
+  name: string;
+  state: "new" | "setting_up" | "failed" | "ready";
+  /** Null for the wallet that manages the demo, which has its own money. */
+  testMoney: { amount: string; timesLeft: number; payees: Array<{ name: string; address: string }> } | null;
+}
+
+/** Which workspace this browser is looking at. The demo is always seen as a visitor, never signed in. */
+export type WorkspaceView = "demo" | "own";
+
+export const VIEW_KEY = "asgard.view.v1";
 const SESSION_KEY = "asgard.session.v2";
+
+export function readView(): WorkspaceView {
+  return typeof window !== "undefined" && window.localStorage.getItem(VIEW_KEY) === "own" ? "own" : "demo";
+}
 
 export interface StoredSession {
   actorId: string;
@@ -245,11 +261,22 @@ function messageForResponse(message: string, status: number, code: string): stri
   return message;
 }
 
+function endSession(): AsgardApiError {
+  storeSession(null);
+  window.dispatchEvent(new CustomEvent("asgard:session-ended"));
+  return new AsgardApiError(401, "SESSION_EXPIRED", "Your session has ended. Connect your wallet again.");
+}
+
 async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   headers.set("content-type", "application/json");
-  const session = readSession();
-  if (session) headers.set("authorization", `Bearer ${session.token}`);
+  const own = readView() === "own" || path.startsWith("/api/v1/workspace");
+  if (own && !path.startsWith("/api/v1/session/")) {
+    const session = readSession();
+    // Without this, an ended session would quietly show the demo's money as the visitor's own.
+    if (!session) throw endSession();
+    headers.set("authorization", `Bearer ${session.token}`);
+  }
 
   let response: Response;
   try {
@@ -281,6 +308,7 @@ async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (!response.ok || !payload || !("data" in payload)) {
     const rawMessage = payload?.error?.message || "";
     const code = payload?.error?.code || (response.status === 204 ? "EMPTY_RESPONSE" : `HTTP_${response.status}`);
+    if (code === "SESSION_EXPIRED") throw endSession();
     const fallback = response.status === 204 || !text.trim()
       ? "We did not get any data back. Please try again in a moment."
       : `Something went wrong (${response.status}). Please try again.`;

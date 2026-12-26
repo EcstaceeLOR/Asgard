@@ -6,10 +6,8 @@ import {
   BarChart3,
   Bell,
   Bot,
-  Building2,
   CalendarClock,
   CheckCircle2,
-  ChevronDown,
   CircleDollarSign,
   Command,
   CornerDownLeft,
@@ -22,7 +20,7 @@ import {
   X,
 } from "lucide-react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useNavigate } from "./page-transitions";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -38,6 +36,7 @@ import {
 } from "../lib/api";
 import { useWorkspace } from "../lib/workspace";
 import { AsgardMark, RidgeArt } from "./brand";
+import { DemoNotice, WorkspaceMenu } from "./workspace-menu";
 
 const navItems: Array<{ href: string; label: string; icon: typeof LayoutDashboard }> = [
   { href: "/dashboard", label: "Overview", icon: LayoutDashboard },
@@ -116,7 +115,9 @@ let lastPendingCount = 0;
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const { profile, openOrgModal } = useWorkspace();
+  const router = useRouter();
+  const { hydrated, view, signedIn } = useWorkspace();
+  const locked = hydrated && view === "own" && !signedIn;
   const [mobileOpen, setMobileOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [pendingCount, setPendingCount] = useState(lastPendingCount);
@@ -129,6 +130,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       setPendingCount(0);
     }
   }, []);
+
+  // Their session ended. Showing the demo here instead would look like their own money changed.
+  useEffect(() => { if (locked) router.replace("/enter?own"); }, [locked, router]);
 
   useEffect(() => { lastPendingCount = pendingCount; }, [pendingCount]);
 
@@ -172,8 +176,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     return () => { document.body.style.overflow = ""; };
   }, [mobileOpen, searchOpen]);
 
-  const orgName = profile.organizationName;
-
   return (
     <div className="shell-grid">
       <aside className={`sidebar${mobileOpen ? " open" : ""}`} aria-label="Asgard navigation">
@@ -186,14 +188,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
         <div className="sidebar-bottom">
           <RidgeArt />
-          <button type="button" className="org-card" onClick={openOrgModal}>
-            <span className="org-card-icon"><Building2 size={18} aria-hidden="true" /></span>
-            <span className="org-card-copy">
-              <strong>{orgName || "Your workspace"}</strong>
-              <span>{orgName ? "Tap to edit" : "Tap to name it"}</span>
-            </span>
-            <ChevronDown size={16} aria-hidden="true" />
-          </button>
+          <WorkspaceMenu />
         </div>
       </aside>
 
@@ -215,7 +210,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </button>
           </div>
         </div>
-        <main className="main-content">{children}</main>
+        <main className="main-content">{hydrated && <DemoNotice />}{locked ? null : children}</main>
       </div>
 
       <CommandPalette open={searchOpen} onClose={() => setSearchOpen(false)} />

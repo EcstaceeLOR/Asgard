@@ -14,7 +14,7 @@ import {
 } from "../../lib/api";
 import { useWorkspace } from "../../lib/workspace";
 import { AppShell } from "../navigation";
-import { ErrorPanel, Header, LoadingPanel, SignInPanel, StatusPill } from "../components";
+import { ErrorPanel, Header, LoadingPanel, StatusPill } from "../components";
 
 type PolicyResult = {
   outcome?: string;
@@ -24,7 +24,7 @@ type PolicyResult = {
 const newKey = () => `approval-ui-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
 export default function ApprovalsPage() {
-  const { actorId, hydrated, signManagerAction } = useWorkspace();
+  const { role, hydrated, signManagerAction } = useWorkspace();
   const [walletSigning, setWalletSigning] = useState(false);
   const [items, setItems] = useState<ApprovalQueueItem[] | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -49,16 +49,11 @@ export default function ApprovalsPage() {
 
   useEffect(() => {
     if (!hydrated) return;
-    if (!actorId) {
-      setItems(null);
-      setLoadError(null);
-      return;
-    }
     void load();
     function onRefresh() { void load(); }
     window.addEventListener("asgard:actor-updated", onRefresh);
     return () => window.removeEventListener("asgard:actor-updated", onRefresh);
-  }, [hydrated, actorId]);
+  }, [hydrated]);
 
   useEffect(() => {
     setRejecting(false);
@@ -135,9 +130,6 @@ export default function ApprovalsPage() {
   if (!hydrated) {
     return <AppShell><Header eyebrow="Asgard / Approvals" title={title} subtitle={subtitle} /><LoadingPanel label="Loading payments to review…" /></AppShell>;
   }
-  if (!actorId) {
-    return <AppShell><Header eyebrow="Asgard / Approvals" title={title} subtitle={subtitle} /><SignInPanel what="payments that need your OK" /></AppShell>;
-  }
   if (!items && !loadError) {
     return <AppShell><Header eyebrow="Asgard / Approvals" title={title} subtitle={subtitle} /><LoadingPanel label="Loading payments to review…" /></AppShell>;
   }
@@ -145,6 +137,7 @@ export default function ApprovalsPage() {
     return <AppShell><Header eyebrow="Asgard / Approvals" title={title} subtitle={subtitle} /><ErrorPanel message={loadError} onRetry={() => void load()} /></AppShell>;
   }
 
+  const canDecide = role === "admin";
   const policy = selected?.policyResult as PolicyResult | null;
 
   return (
@@ -156,7 +149,7 @@ export default function ApprovalsPage() {
         <section className="panel panel-pad">
           <div className="panel-heading">
             <div>
-              <h2>Waiting for you</h2>
+              <h2>{canDecide ? "Waiting for you" : "Waiting for the financial manager"}</h2>
               <p>{items?.filter((item) => item.status === "pending_approval").length || 0} to decide · {items?.filter((item) => item.status === "approved").length || 0} ready to send</p>
             </div>
             <span className="panel-glyph"><ShieldCheck size={20} aria-hidden="true" /></span>
@@ -227,7 +220,10 @@ export default function ApprovalsPage() {
                 )}
               </div>
               <div className="detail-section">
-                {selected.status === "pending_approval" && (
+                {!canDecide && (selected.status === "pending_approval" || selected.status === "approved") && (
+                  <p className="responsive-note">Only this workspace&apos;s financial manager can approve or refuse it, with their own wallet.</p>
+                )}
+                {canDecide && selected.status === "pending_approval" && (
                   <>
                     {rejecting ? (
                       <div className="reject-box">
@@ -268,7 +264,7 @@ export default function ApprovalsPage() {
                     )}
                   </>
                 )}
-                {selected.status === "approved" && (
+                {canDecide && selected.status === "approved" && (
                   <div className="action-row">
                     <button type="button" className="btn btn-primary" onClick={() => void settle()} disabled={busy !== null}>
                       {busy === "settlement" ? <Loader2 size={15} className="spin" aria-hidden="true" /> : <ExternalLink size={16} aria-hidden="true" />}

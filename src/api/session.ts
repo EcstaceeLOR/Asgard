@@ -3,6 +3,8 @@ import type { IncomingMessage } from "node:http";
 import { ApiError } from "./errors.js";
 
 const SESSION_MS = 12 * 60 * 60 * 1000;
+/** Changing this ends every open session. */
+const TOKEN_VERSION = "2";
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export interface AuthOptions {
@@ -12,7 +14,7 @@ export interface AuthOptions {
 }
 
 function sign(payload: string, secret: string): Buffer {
-  return createHmac("sha256", secret).update(payload).digest();
+  return createHmac("sha256", secret).update(`${TOKEN_VERSION}.${payload}`).digest();
 }
 
 /** Issued only after a wallet has signed a one-time challenge. */
@@ -29,6 +31,12 @@ export function verifySessionToken(token: string, secret: string, now = Date.now
   const received = Buffer.from(signature, "base64url");
   if (received.length !== expected.length || !timingSafeEqual(received, expected)) return null;
   return Number(expiry) > now && UUID_PATTERN.test(actorId) ? actorId : null;
+}
+
+/** Null for a visitor who has not signed in. An ended session is still an error, never a visitor. */
+export function resolveVisitor(request: IncomingMessage, auth: AuthOptions): string | null {
+  const signedIn = request.headers.authorization !== undefined || (auth.trustUserHeader && request.headers["x-user-id"] !== undefined);
+  return signedIn ? resolveActorId(request, auth) : null;
 }
 
 export function resolveActorId(request: IncomingMessage, auth: AuthOptions): string {

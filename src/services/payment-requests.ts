@@ -3,7 +3,7 @@ import { ApiError } from "../api/errors.js";
 import { selectAllocation, type AllocationCandidate } from "../domain/allocation.js";
 import { evaluatePaymentPolicy } from "../domain/policy.js";
 import { requestIdBytes } from "../stellar/soroban.js";
-import { StellarExecutionError, type SorobanSettlementAdapter } from "../stellar/types.js";
+import { StellarExecutionError, type ContractSource, type SorobanSettlementAdapter } from "../stellar/types.js";
 import { canPerformMutation, type MutationAction } from "../domain/roles.js";
 import type {
   Allocation,
@@ -196,8 +196,16 @@ const DEFAULT_HOLD_MS = 7 * 24 * 60 * 60 * 1000;
 export class PaymentRequestService {
   constructor(
     private readonly pool: Pool,
-    private readonly adapter: SorobanSettlementAdapter | null = null,
+    private readonly contracts: ContractSource = () => null,
   ) {}
+
+  /** The contract of the organization the payment belongs to. */
+  private async adapterFor(paymentRequestId: string): Promise<SorobanSettlementAdapter | null> {
+    const found = await this.pool.query<{ id: string | null }>(`
+      SELECT t.soroban_contract_id AS id FROM payment_requests p JOIN treasury_accounts t ON t.id = p.treasury_id WHERE p.id = $1
+    `, [paymentRequestId]);
+    return this.contracts(found.rows[0]?.id ?? null);
+  }
 
   /**
    * Records a request and, when it passes policy, holds the money immediately so a
@@ -259,6 +267,11 @@ export class PaymentRequestService {
       const treasuryAsset = await this.getConfiguredAsset(client, treasury.id);
       const requestedAsset = await this.getAsset(client, normalized.assetId);
       const recipient = await this.getRecipient(client, normalized.recipientId);
+      const named = normalized.allocationId === null ? null : await this.getAllocation(client, normalized.allocationId);
+      // Refused outright: a recorded request would show this company another company's names.
+      if ([recipient, named].some((item) => item && item.treasury_id !== treasury.id)) {
+        throw new ApiError(404, "NOT_FOUND", "That budget or payee is not in this workspace");
+      }
       const categoryExists = await this.categoryExists(client, treasury.id, normalized.categoryKey);
 
       const evaluate = async (allocation: AllocationRow | null): Promise<PolicyEvaluation> => {
@@ -309,7 +322,7 @@ export class PaymentRequestService {
           ? { ...chosen.candidate.evaluation, selection: chosen.selection }
           : await evaluate(null);
       } else {
-        evaluation = await evaluate(await this.getAllocation(client, normalized.allocationId));
+        evaluation = await evaluate(named);
       }
       const allocationId = evaluation.allocationId;
       const expiresAt = normalized.expiresAt ?? new Date(Date.now() + DEFAULT_HOLD_MS);
@@ -378,8 +391,9 @@ export class PaymentRequestService {
 
   async decide(actorId: string, paymentRequestId: string, input: DecidePaymentRequestInput): Promise<PaymentRequestMutationResult> {
     // The contract decides who approved, so an approval counts only once it is recorded there.
-    if (input.decision === "approved" && this.adapter && await this.adapter.manager()
-      && await this.adapter.reservationStatus(requestIdBytes(paymentRequestId)) !== "Approved") {
+    const adapter = input.decision === "approved" ? await this.adapterFor(paymentRequestId) : null;
+    if (adapter && await adapter.manager()
+      && await adapter.reservationStatus(requestIdBytes(paymentRequestId)) !== "Approved") {
       throw new ApiError(409, "WALLET_SIGNATURE_REQUIRED", "The financial manager must approve this payment with their own wallet");
     }
     const result = await this.recordDecision(actorId, paymentRequestId, input);
@@ -389,10 +403,11 @@ export class PaymentRequestService {
 
   /** The contract can approve only what it holds, so a hold that was deferred is placed now. */
   async ensureHeldOnChain(paymentRequestId: string): Promise<void> {
-    if (!this.adapter) return;
+    const adapter = await this.adapterFor(paymentRequestId);
+    if (!adapter) return;
     const requestBytes = requestIdBytes(paymentRequestId);
-    if (await this.adapter.reservationStatus(requestBytes) === null) await this.reserveOnChain(paymentRequestId);
-    const status = await this.adapter.reservationStatus(requestBytes);
+    if (await adapter.reservationStatus(requestBytes) === null) await this.reserveOnChain(paymentRequestId);
+    const status = await adapter.reservationStatus(requestBytes);
     if (status !== "Pending") {
       throw new ApiError(409, status === "Approved" ? "ALREADY_APPROVED" : "HOLD_NOT_READY", status === null
         ? "The money could not be held on Stellar. Please try again in a moment."
@@ -402,7 +417,6 @@ export class PaymentRequestService {
 
   /** Mirrors the hold on Soroban. If the network is unavailable, settlement reserves later. */
   private async reserveOnChain(paymentRequestId: string): Promise<void> {
-    if (!this.adapter) return;
     const context = await this.pool.query<{
       organization_id: string; soroban_contract_id: string | null; soroban_allocation_id: number | null;
       stellar_address: string; amount: string; category_key: string; expires_at: Date;
@@ -417,14 +431,15 @@ export class PaymentRequestService {
       WHERE p.id = $1
     `, [paymentRequestId]);
     const row = context.rows[0];
-    if (!row || row.soroban_contract_id === null || row.soroban_allocation_id === null) return;
+    const adapter = this.contracts(row?.soroban_contract_id ?? null);
+    if (!adapter || !row || row.soroban_allocation_id === null) return;
 
     const requestBytes = requestIdBytes(paymentRequestId);
     let transactionHash: string | undefined;
     let failure: string | null = null;
     try {
-      const evidence = await this.adapter.reserve({
-        requester: this.adapter.signerPublicKey(),
+      const evidence = await adapter.reserve({
+        requester: adapter.signerPublicKey(),
         requestId: requestBytes,
         allocationId: row.soroban_allocation_id,
         recipient: row.stellar_address,
@@ -454,7 +469,8 @@ export class PaymentRequestService {
 
   /** Frees the Soroban hold after a rejection. If this fails, the hold lapses at its expiry. */
   private async releaseOnChain(paymentRequestId: string): Promise<void> {
-    if (!this.adapter) return;
+    const adapter = await this.adapterFor(paymentRequestId);
+    if (!adapter) return;
     const held = await this.pool.query<{ organization_id: string }>(`
       SELECT t.organization_id
       FROM reservations res
@@ -467,7 +483,7 @@ export class PaymentRequestService {
     let transactionHash: string | null = null;
     let failure: string | null = null;
     try {
-      transactionHash = (await this.adapter.cancel(requestIdBytes(paymentRequestId))).transactionHash;
+      transactionHash = (await adapter.cancel(requestIdBytes(paymentRequestId))).transactionHash;
     } catch (error) {
       failure = error instanceof Error ? error.message : String(error);
     }

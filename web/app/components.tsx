@@ -32,6 +32,7 @@ import {
 import { AskAsgard } from "./agent/ask";
 import { shareUsed } from "../lib/share";
 import { useWorkspace, WalletControl } from "../lib/workspace";
+import { GettingStarted } from "./getting-started";
 import { AppShell, NotificationLink, SearchButton } from "./navigation";
 
 export function Header({
@@ -82,23 +83,6 @@ export function LoadingPanel({ label = "Loading your data…" }: { label?: strin
         <div className="skeleton" style={{ width: "46%" }} />
       </div>
       <p className="responsive-note">{label}</p>
-    </div>
-  );
-}
-
-export function SignInPanel({ what }: { what: string }) {
-  const { connectWallet, connecting } = useWorkspace();
-  return (
-    <div className="panel panel-pad empty-state">
-      <Wallet size={26} aria-hidden="true" />
-      <h3>Connect your wallet to see {what}</h3>
-      <p>Your wallet shows who you are in this workspace. We only read your public address, never your secret key.</p>
-      <div className="empty-state-actions">
-        <button type="button" className="btn btn-primary" onClick={connectWallet} disabled={connecting}>
-          <Wallet size={15} aria-hidden="true" />{connecting ? "Connecting…" : "Connect wallet"}
-        </button>
-        <Link href="/settings" className="btn btn-ghost">Open settings</Link>
-      </div>
     </div>
   );
 }
@@ -317,16 +301,17 @@ function PolicyPanel() {
 }
 
 export function OverviewPage() {
-  const { profile } = useWorkspace();
+  const { profile, view } = useWorkspace();
   const [overview, setOverview] = useState<TreasuryOverview | null>(null);
   const [activity, setActivity] = useState<TreasuryActivity | null>(null);
-  const [balance, setBalance] = useState<Directory["contract"]>(null);
+  const [directory, setDirectory] = useState<Directory | null>(null);
+  const balance = directory?.contract ?? null;
   const [error, setError] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
-    apiGet<Directory>("/api/v1/directory", controller.signal).then((data) => setBalance(data.contract)).catch(() => undefined);
+    apiGet<Directory>("/api/v1/directory", controller.signal).then(setDirectory).catch(() => undefined);
     // Budgets still show when payment history cannot be loaded.
     const history = apiGet<TreasuryActivity>("/api/v1/payment-history", controller.signal)
       .catch(() => null);
@@ -361,7 +346,7 @@ export function OverviewPage() {
   return (
     <AppShell>
       <Header
-        eyebrow={orgName ? `Asgard / ${orgName}` : "Asgard / Overview"}
+        eyebrow={orgName && view === "own" ? `Asgard / ${orgName}` : "Asgard / Overview"}
         title={<span className="greeting">Good day, <span>{displayName}</span></span>}
       >
         <AskAsgard asset={overview?.asset ?? null} onResult={() => setRetry((value) => value + 1)} />
@@ -372,6 +357,7 @@ export function OverviewPage() {
         <LoadingPanel />
       ) : (
         <>
+          <GettingStarted overview={overview} directory={directory} paid={Boolean(activity?.transactions.some((item) => item.status === "settled"))} onChanged={() => setRetry((value) => value + 1)} />
           <section className="kpi-grid" aria-label="Money summary">
             <Kpi
               label={balance ? "Total balance" : "Total budget"}

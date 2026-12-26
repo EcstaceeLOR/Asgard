@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { randomUUID } from "node:crypto";
 import { URL } from "node:url";
 import { Keypair } from "@stellar/stellar-sdk";
-import { issueSessionToken, resolveActorId, type AuthOptions } from "./session.js";
+import { issueSessionToken, resolveActorId, resolveVisitor, type AuthOptions } from "./session.js";
 import { ApiError, isApiError } from "./errors.js";
 import { failureResponse, successResponse } from "./response.js";
 import type { TreasuryRepository } from "../db/repositories/treasury.js";
@@ -11,6 +11,7 @@ import type { SettlementService } from "../services/settlement.js";
 import type { WorkflowService } from "../services/workflows.js";
 import type { AgentService } from "../services/agent.js";
 import type { ManagerAction, ManagerActionService } from "../services/manager-actions.js";
+import type { WorkspaceService } from "../services/workspaces.js";
 import { StellarExecutionError } from "../stellar/types.js";
 
 function sendJson(response: ServerResponse, statusCode: number, body: unknown, requestId: string): void {
@@ -32,6 +33,7 @@ export interface ApiServerDependencies {
   workflowService: WorkflowService;
   agentService: AgentService;
   managerActionService: ManagerActionService;
+  workspaceService: WorkspaceService;
   auth: AuthOptions;
   webOrigin?: string;
   healthCheck?: () => Promise<Record<string, string>>;
@@ -191,6 +193,13 @@ function routeId(pathname: string, suffix: "/approval" | "/settlement" | ""): st
 
 export function createApiServer(dependencies: ApiServerDependencies): Server {
   const actorId = (request: IncomingMessage): string => resolveActorId(request, dependencies.auth);
+  /** Whose data a reader sees: their own organization's, or the demo's when they have not signed in. */
+  const viewedOrganization = async (request: IncomingMessage): Promise<string> => {
+    const visitor = resolveVisitor(request, dependencies.auth);
+    return visitor === null
+      ? dependencies.workspaceService.demoOrganization()
+      : dependencies.workspaceService.organizationOf(visitor);
+  };
   return createServer(async (request: IncomingMessage, response: ServerResponse) => {
     const requestId = request.headers["x-request-id"]?.toString() || randomUUID();
     const requestUrl = new URL(request.url || "/", "http://asgard.local");
@@ -220,7 +229,7 @@ export function createApiServer(dependencies: ApiServerDependencies): Server {
       }
 
       if (request.method === "GET" && requestUrl.pathname === "/api/v1/treasury") {
-        const treasury = await dependencies.treasuryRepository.getOverview();
+        const treasury = await dependencies.treasuryRepository.getOverview(await viewedOrganization(request));
         sendJson(response, 200, successResponse(treasury, requestId), requestId);
         return;
       }
@@ -266,42 +275,61 @@ export function createApiServer(dependencies: ApiServerDependencies): Server {
         return;
       }
 
+      if (request.method === "GET" && requestUrl.pathname === "/api/v1/workspace") {
+        sendJson(response, 200, successResponse(await dependencies.workspaceService.status(actorId(request)), requestId), requestId);
+        return;
+      }
+
+      if (request.method === "POST" && requestUrl.pathname === "/api/v1/workspace") {
+        const actor = actorId(request);
+        const status = await dependencies.workspaceService.create(actor, shortText(await readJsonBody(request), "name", 64));
+        sendJson(response, 202, successResponse(status, requestId), requestId);
+        return;
+      }
+
+      if (request.method === "POST" && requestUrl.pathname === "/api/v1/workspace/test-money") {
+        const added = await dependencies.workspaceService.addTestMoney(actorId(request));
+        sendJson(response, 201, successResponse(added, requestId), requestId);
+        return;
+      }
+
       if (request.method === "GET" && requestUrl.pathname === "/api/v1/allocations") {
-        const allocations = await dependencies.treasuryRepository.listAllocations();
+        const allocations = await dependencies.treasuryRepository.listAllocations(await viewedOrganization(request));
         sendJson(response, 200, successResponse(allocations, requestId), requestId);
         return;
       }
 
       if (request.method === "GET" && requestUrl.pathname === "/api/v1/payment-history") {
-        const activity = await dependencies.treasuryRepository.getActivity();
+        const activity = await dependencies.treasuryRepository.getActivity(await viewedOrganization(request));
         sendJson(response, 200, successResponse(activity, requestId), requestId);
         return;
       }
 
       if (request.method === "GET" && requestUrl.pathname === "/api/v1/approvals") {
-        const approvals = await dependencies.workflowService.listApprovals(actorId(request));
+        const approvals = await dependencies.workflowService.listApprovals(await viewedOrganization(request));
         sendJson(response, 200, successResponse(approvals, requestId), requestId);
         return;
       }
 
       if (request.method === "GET" && requestUrl.pathname === "/api/v1/reservations") {
         const status = requestUrl.searchParams.get("status") || undefined;
-        const reservations = await dependencies.workflowService.listReservations(actorId(request), status);
+        const reservations = await dependencies.workflowService.listReservations(await viewedOrganization(request), status);
         sendJson(response, 200, successResponse(reservations, requestId), requestId);
         return;
       }
 
       if (request.method === "GET" && requestUrl.pathname === "/api/v1/audit") {
-        const audit = await dependencies.workflowService.listAudit(actorId(request));
+        const audit = await dependencies.workflowService.listAudit(await viewedOrganization(request));
         sendJson(response, 200, successResponse(audit, requestId), requestId);
         return;
       }
 
       if (request.method === "GET" && requestUrl.pathname === "/api/v1/directory") {
+        const organizationId = await viewedOrganization(request);
         const [directory, contract] = await Promise.all([
-          dependencies.treasuryRepository.getDirectory(),
+          dependencies.treasuryRepository.getDirectory(organizationId),
           // Payees and spending types still show when Stellar cannot be reached.
-          dependencies.managerActionService.contractState().catch(() => null),
+          dependencies.managerActionService.contractState(organizationId).catch(() => null),
         ]);
         sendJson(response, 200, successResponse({ ...directory, contract }, requestId), requestId);
         return;
@@ -310,13 +338,13 @@ export function createApiServer(dependencies: ApiServerDependencies): Server {
       const allocationDetailsMatch = requestUrl.pathname.match(/^\/api\/v1\/allocations\/([0-9a-f-]{36})$/i);
       const allocationId = allocationDetailsMatch?.[1];
       if (request.method === "GET" && allocationId) {
-        const details = await dependencies.treasuryRepository.getAllocationDetails(allocationId);
+        const details = await dependencies.treasuryRepository.getAllocationDetails(await viewedOrganization(request), allocationId);
         sendJson(response, 200, successResponse(details, requestId), requestId);
         return;
       }
 
       if (request.method === "GET" && requestUrl.pathname === "/api/v1/agent") {
-        sendJson(response, 200, successResponse(await dependencies.agentService.status(), requestId), requestId);
+        sendJson(response, 200, successResponse(await dependencies.agentService.status(await viewedOrganization(request)), requestId), requestId);
         return;
       }
 

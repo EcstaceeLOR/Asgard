@@ -1,6 +1,7 @@
 "use client";
 
 import { Bot, CircleAlert, Send } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { AgentStatus, TreasuryOverview, apiGet, getErrorMessage } from "../../lib/api";
 import { useWorkspace } from "../../lib/workspace";
@@ -10,13 +11,14 @@ import { AgentTurns, useAgentConversation } from "./conversation";
 import { AgentLimits } from "./limits";
 
 const examples = [
-  "Pay Dev Freelance 2 USDC for the Project Alpha website",
+  "Pay Dev Freelance 2 USDC for website development",
   "Pay Pixel Hub 3 USDC for logo design and Cloud Stack 2 USDC for hosting",
   "Pay Dev Freelance 5 USDC",
 ];
 
 export default function AgentPage() {
-  const { actorId, connectWallet } = useWorkspace();
+  const { view } = useWorkspace();
+  const viewOnly = view === "demo";
   const [overview, setOverview] = useState<TreasuryOverview | null>(null);
   const [status, setStatus] = useState<AgentStatus | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -50,14 +52,14 @@ export default function AgentPage() {
               <div className="agent-start">
                 <p>Try one of these, or write your own.</p>
                 {examples.map((example) => (
-                  <button type="button" key={example} onClick={() => setText(example)}>{example}</button>
+                  <button type="button" key={example} disabled={viewOnly} onClick={() => setText(example)}>{example}</button>
                 ))}
               </div>
             )}
             <AgentTurns conversation={conversation} asset={overview.asset} />
           </div>
           {error && <div className="inline-error" role="alert"><CircleAlert size={15} aria-hidden="true" /><span>{error}</span></div>}
-          {actorId ? (
+          {!viewOnly ? (
             <form className="agent-form" onSubmit={send}>
               <label className="field">
                 <span>{answering ? "Your answer" : "Your instruction"}</span>
@@ -73,7 +75,7 @@ export default function AgentPage() {
               </div>
             </form>
           ) : (
-            <div className="action-row"><button type="button" className="btn btn-primary" onClick={connectWallet}>Connect your wallet to give instructions</button></div>
+            <div className="action-row"><Link href="/enter?own" className="btn btn-primary">Give instructions in your own workspace</Link></div>
           )}
           <p className="responsive-note agent-reader">
             <Bot size={15} aria-hidden="true" />

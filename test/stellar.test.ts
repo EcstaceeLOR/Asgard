@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { Account, Keypair } from "@stellar/stellar-sdk";
 import type { Server as RpcServer } from "@stellar/stellar-sdk/rpc";
 import { StellarExecutionError } from "../src/stellar/types.js";
-import { SorobanContractAdapter, createSorobanAdapter, requestIdBytes, settlementReferenceBytes } from "../src/stellar/soroban.js";
+import { createContractSource } from "../src/stellar/contracts.js";
+import { TestnetWorkspaceBuilder } from "../src/stellar/workspace-builder.js";
+import { SorobanContractAdapter, requestIdBytes, settlementReferenceBytes } from "../src/stellar/soroban.js";
 
 test("request and settlement references are stable 32-byte identifiers", () => {
   const request = requestIdBytes("payment-123");
@@ -13,15 +15,18 @@ test("request and settlement references are stable 32-byte identifiers", () => {
 });
 
 test("live Soroban execution stays disabled until a signer secret is configured", () => {
-  assert.equal(
-    createSorobanAdapter(
-      "https://soroban-testnet.stellar.org",
-      `C${"A".repeat(55)}`,
-      undefined,
-      "testnet",
-    ),
-    null,
-  );
+  const contractId = "CAMWGQVJHKFETDF77JL4MP3L2H7MPDCPF6OLK2JAVHTT4NA4Y2T277TP";
+  assert.equal(createContractSource("https://soroban-testnet.stellar.org", undefined, "testnet")(contractId), null);
+  const contracts = createContractSource("https://soroban-testnet.stellar.org", Keypair.random().secret(), "testnet");
+  assert.equal(contracts(null), null);
+  assert.equal(contracts(contractId), contracts(contractId), "one adapter per contract");
+});
+
+test("each organization gets its own contract address, and always the same one", () => {
+  const builder = new TestnetWorkspaceBuilder(() => null, Keypair.random().publicKey(), "", null);
+  assert.match(builder.contractIdFor("one"), /^C[A-Z2-7]{55}$/);
+  assert.equal(builder.contractIdFor("one"), builder.contractIdFor("one"));
+  assert.notEqual(builder.contractIdFor("one"), builder.contractIdFor("two"));
 });
 
 function adapterWith(rpc: Record<string, unknown>) {

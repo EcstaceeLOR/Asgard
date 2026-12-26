@@ -14,6 +14,7 @@ import {
   Wallet,
   X,
 } from "lucide-react";
+import Link from "next/link";
 import {
   createContext,
   useCallback,
@@ -26,15 +27,20 @@ import {
   type ReactNode,
 } from "react";
 import {
+  VIEW_KEY,
+  apiGet,
   apiPatch,
   apiPost,
   getErrorMessage,
   readSession,
+  readView,
   shortAddress,
   storeSession,
   type ManagerAction,
   type ManagerActionResult,
   type StoredSession,
+  type WorkspaceStatus,
+  type WorkspaceView,
 } from "./api";
 import {
   WalletNotInstalledError,
@@ -62,10 +68,24 @@ interface WorkspaceSession extends StoredSession {
   organizationId: string;
   organizationName: string;
   displayName: string;
+  ready: boolean;
 }
 
 interface WorkspaceContextValue {
   hydrated: boolean;
+  /** The demo is always view only, even for someone who also has a workspace. */
+  view: WorkspaceView;
+  /** Whether this browser can open the visitor's own workspace without connecting again. */
+  signedIn: boolean;
+  /** Name of the visitor's own workspace, once it exists and they are signed in. */
+  ownName: string;
+  /** The visitor's own workspace, while they are in it. */
+  workspace: WorkspaceStatus | null;
+  refreshWorkspace: () => Promise<void>;
+  enterDemo: () => void;
+  enterOwn: (name: string) => void;
+  /** Goes to the visitor's own workspace, or to where they can create it. */
+  openOwn: () => void;
   wallet: StoredWallet | null;
   connecting: boolean;
   walletError: string | null;
@@ -77,6 +97,7 @@ interface WorkspaceContextValue {
   closeWalletPicker: () => void;
   profile: WorkspaceProfile;
   saveWorkspace: (input: WorkspaceProfile) => Promise<{ synced: boolean }>;
+  /** Empty in the demo. */
   actorId: string;
   /** "admin" is the organization's financial manager. */
   role: string;
@@ -96,6 +117,14 @@ const emptyProfile: WorkspaceProfile = {
   operatorName: "",
   operatorRole: "",
 };
+
+const visitorProfile: WorkspaceProfile = { organizationName: "Demo workspace", operatorName: "Visitor", operatorRole: "Looking around" };
+
+/** Every page holds data of the open workspace, so changing it starts from a clean page. */
+function goTo(view: WorkspaceView, path: string) {
+  window.localStorage.setItem(VIEW_KEY, view);
+  window.location.assign(path);
+}
 
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
 
@@ -159,6 +188,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const [connecting, setConnecting] = useState(false);
   const [walletError, setWalletError] = useState<string | null>(null);
   const [walletPickerOpen, setWalletPickerOpen] = useState(false);
+  const [view, setView] = useState<WorkspaceView>("demo");
+  const [workspace, setWorkspace] = useState<WorkspaceStatus | null>(null);
   const [profile, setProfile] = useState<WorkspaceProfile>(emptyProfile);
   const [actorId, setActorId] = useState("");
   const [role, setRole] = useState("");
@@ -176,15 +207,45 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       window.localStorage.removeItem(WALLET_KEY);
     }
     setProfile(readProfile());
+    setView(readView());
     setHydrated(true);
 
     function onStorage(event: StorageEvent) {
       if (event.key === WALLET_KEY) setWallet(readWallet());
       if (event.key === PROFILE_KEY) setProfile(readProfile());
+      // Another tab changed workspace, and this one must not keep showing the old one's money.
+      if (event.key === VIEW_KEY && event.newValue !== event.oldValue && window.location.pathname !== "/") window.location.reload();
+    }
+    function onSessionEnded() {
+      setActorId("");
+      setRole("");
+      setWallet(null);
+      window.localStorage.removeItem(WALLET_KEY);
     }
     window.addEventListener("storage", onStorage);
-    return () => window.removeEventListener("storage", onStorage);
+    window.addEventListener("asgard:session-ended", onSessionEnded);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("asgard:session-ended", onSessionEnded);
+    };
   }, []);
+
+  const refreshWorkspace = useCallback(async () => {
+    setWorkspace(await apiGet<WorkspaceStatus>("/api/v1/workspace"));
+  }, []);
+
+  const inOwn = view === "own" && actorId !== "";
+  useEffect(() => {
+    if (inOwn) refreshWorkspace().catch(() => undefined);
+  }, [inOwn, refreshWorkspace]);
+
+  const enterDemo = useCallback(() => goTo("demo", "/dashboard"), []);
+  const enterOwn = useCallback((name: string) => {
+    window.localStorage.setItem(PROFILE_KEY, JSON.stringify({ ...readProfile(), organizationName: name }));
+    goTo("own", "/dashboard");
+  }, []);
+  const openOwn = useCallback(() => window.location.assign("/enter?own"), []);
+
 
   const clearWalletError = useCallback(() => setWalletError(null), []);
   const closeWalletPicker = useCallback(() => {
@@ -220,17 +281,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
       announceSession();
 
-      const storedProfile = readProfile();
-      let nextProfile = storedProfile;
-      const remoteName = session.organizationName.trim();
-      if (!storedProfile.organizationName && remoteName && !/^novaworks/i.test(remoteName)) {
-        nextProfile = { ...storedProfile, organizationName: remoteName };
-        window.localStorage.setItem(PROFILE_KEY, JSON.stringify(nextProfile));
-        setProfile(nextProfile);
-        window.dispatchEvent(new CustomEvent("asgard:workspace-updated", { detail: nextProfile }));
-        window.dispatchEvent(new CustomEvent("asgard:data-changed"));
-      }
-      if (!nextProfile.organizationName && session.role === "admin") setOrgModalOpen(true);
+      // The name belongs to the wallet's workspace, not to whoever used this browser before.
+      const nextProfile = { ...readProfile(), organizationName: session.ready ? session.organizationName : "" };
+      window.localStorage.setItem(PROFILE_KEY, JSON.stringify(nextProfile));
+      setProfile(nextProfile);
     } catch (error) {
       if (error instanceof WalletNotInstalledError) {
         setWalletError(error.message);
@@ -250,9 +304,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     storeSession(null);
     setActorId("");
     setRole("");
-    window.dispatchEvent(new CustomEvent("asgard:actor-updated"));
-    window.dispatchEvent(new CustomEvent("asgard:wallet-disconnected"));
-    window.dispatchEvent(new CustomEvent("asgard:data-changed"));
+    goTo("demo", "/enter");
   }, []);
 
   const signManagerAction = useCallback(async (action: ManagerAction) => {
@@ -290,6 +342,14 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<WorkspaceContextValue>(() => ({
     hydrated,
+    view,
+    signedIn: actorId !== "",
+    ownName: actorId ? profile.organizationName : "",
+    workspace,
+    refreshWorkspace,
+    enterDemo,
+    enterOwn,
+    openOwn,
     wallet,
     connecting,
     walletError,
@@ -299,16 +359,22 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     disconnectWallet,
     walletPickerOpen,
     closeWalletPicker,
-    profile,
+    profile: view === "demo" ? visitorProfile : profile,
     saveWorkspace,
-    actorId,
-    role,
+    actorId: view === "own" ? actorId : "",
+    role: view === "own" ? role : "",
     signManagerAction,
     orgModalOpen,
     openOrgModal,
     closeOrgModal,
   }), [
     hydrated,
+    view,
+    workspace,
+    refreshWorkspace,
+    enterDemo,
+    enterOwn,
+    openOwn,
     wallet,
     connecting,
     walletError,
@@ -565,19 +631,19 @@ function WorkspaceModal() {
 }
 
 export function WalletControl({ compact = false }: { compact?: boolean }) {
-  const { hydrated, wallet, connecting, connectWallet, disconnectWallet } = useWorkspace();
+  const { hydrated, view, ownName, wallet, disconnectWallet } = useWorkspace();
   const [copied, setCopied] = useState(false);
 
   if (!hydrated) {
     return <div className={`wallet-connect wallet-skeleton${compact ? " compact" : ""}`} aria-hidden="true" />;
   }
 
-  if (!wallet) {
+  if (!wallet || view === "demo") {
     return (
-      <button type="button" className={`wallet-connect${compact ? " compact" : ""}`} onClick={connectWallet} disabled={connecting}>
-        {connecting ? <Loader2 size={16} className="spin" aria-hidden="true" /> : <Wallet size={16} aria-hidden="true" />}
-        <span>{connecting ? "Connecting…" : "Connect wallet"}</span>
-      </button>
+      <Link href="/enter?own" className={`wallet-connect${compact ? " compact" : ""}`}>
+        <Wallet size={16} aria-hidden="true" />
+        <span>{ownName ? "My workspace" : "Connect wallet"}</span>
+      </Link>
     );
   }
 

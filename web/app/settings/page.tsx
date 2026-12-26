@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import {
   AlertTriangle,
   Building2,
@@ -29,10 +30,10 @@ const SUPPORTED_WALLETS = "Varial (formerly Freighter), xBull, Rabet, and Hana";
 export default function SettingsPage() {
   const {
     hydrated,
+    view,
     profile,
     saveWorkspace,
     wallet,
-    connectWallet,
     disconnectWallet,
     actorId,
     role,
@@ -106,7 +107,7 @@ export default function SettingsPage() {
             </div>
             <span className="panel-glyph"><Building2 size={20} aria-hidden="true" /></span>
           </div>
-          <form onSubmit={submitProfile}>
+          {view === "demo" ? <p className="responsive-note">These details belong to the demo. You can set your own company name in your own workspace.</p> : <form onSubmit={submitProfile}>
             <div className="form-grid settings-form-grid">
               <label className="field full">
                 <span>Workspace name</span>
@@ -149,7 +150,7 @@ export default function SettingsPage() {
               </button>
               <span className="responsive-note">Your name shows in the greeting. Leave it blank and we will say “Admin”.</span>
             </div>
-          </form>
+          </form>}
 
           {treasury && (
             <div className="detail-section">
@@ -184,7 +185,7 @@ export default function SettingsPage() {
               </div>
               <span className="panel-glyph"><Wallet size={20} aria-hidden="true" /></span>
             </div>
-            {wallet ? (
+            {wallet && view === "own" ? (
               <div className="wallet-detail-card">
                 <div className="wallet-detail-head">
                   <span className="wallet-detail-icon"><Wallet size={19} aria-hidden="true" /></span>
@@ -208,11 +209,9 @@ export default function SettingsPage() {
             ) : (
               <div className="empty-state compact wallet-empty">
                 <Wallet size={24} aria-hidden="true" />
-                <strong>No wallet connected</strong>
-                <p>You can use {SUPPORTED_WALLETS}. You sign a short message to log in. We never ask for your secret key.</p>
-                <button type="button" className="btn btn-primary btn-small" onClick={connectWallet} disabled={!hydrated}>
-                  <Wallet size={15} aria-hidden="true" />Connect wallet
-                </button>
+                <strong>The demo needs no wallet</strong>
+                <p>Your own workspace does. You can use {SUPPORTED_WALLETS}. You sign a short message to log in, and we never ask for your secret key.</p>
+                <Link href="/enter?own" className="btn btn-primary btn-small">Open your own workspace</Link>
               </div>
             )}
           </section>
@@ -221,10 +220,10 @@ export default function SettingsPage() {
             <div className={`identity-status${actorId ? " is-linked" : " is-missing"}`}>
               {actorId ? <ShieldCheck size={17} aria-hidden="true" /> : <AlertTriangle size={17} aria-hidden="true" />}
               <div>
-                <strong>{!actorId ? "You are not signed in" : role === "admin" ? "You are the admin" : "You can request payments"}</strong>
+                <strong>{!actorId ? "You are looking around the demo" : role === "admin" ? "You are the admin" : "You can request payments"}</strong>
                 <p>
                   {!actorId
-                    ? "Connect a wallet and sign the login message to continue."
+                    ? "You can see everything here, but only its financial manager can change it."
                     : role === "admin"
                       ? "As the financial manager, you approve payments and send the money."
                       : "The financial manager is the only admin. They approve payments and send the money."}

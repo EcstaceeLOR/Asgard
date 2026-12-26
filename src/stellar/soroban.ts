@@ -66,12 +66,22 @@ function callArguments(call: ManagerCall): xdr.ScVal[] {
   }
 }
 
+/** One signer means one sequence number, so its transactions are sent strictly in turn. */
+export class SignerQueue {
+  private last: Promise<unknown> = Promise.resolve();
+
+  add<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.last.then(task);
+    this.last = run.catch(() => undefined);
+    return run;
+  }
+}
+
 export class SorobanContractAdapter implements SorobanSettlementAdapter {
   private readonly contract: Contract;
   private readonly signer: Keypair;
   private readonly networkPassphrase: string;
   private readonly explorerBaseUrl: string;
-  private queue: Promise<unknown> = Promise.resolve();
   private knownManager: string | null = null;
   private upToDate = false;
 
@@ -82,6 +92,8 @@ export class SorobanContractAdapter implements SorobanSettlementAdapter {
     network: StellarNetwork,
     private readonly retryDelayMs = 1_000,
     private readonly latestWasmHash: string | null = null,
+    /** Shared by every contract the same key signs for. */
+    private readonly queue = new SignerQueue(),
   ) {
     this.contract = new Contract(contractId);
     this.signer = Keypair.fromSecret(signerSecret);
@@ -192,9 +204,40 @@ export class SorobanContractAdapter implements SorobanSettlementAdapter {
   }
 
   async canReceive(address: string): Promise<boolean> {
-    const asset = await this.read("asset", []) as string;
-    // The asset contract cannot report a balance for a wallet that has not added the asset.
-    return await this.read("balance", [nativeToScVal(address, { type: "address" })], /trustline|account entry|Error\(Contract, #(6|13)\)/i, new Contract(asset)) !== null;
+    return this.holdsCoin(address, new Contract(await this.read("asset", []) as string));
+  }
+
+  /** The asset contract cannot report a balance for a wallet that has not added the asset. */
+  async holdsCoin(wallet: string, asset = this.contract): Promise<boolean> {
+    return await this.read("balance", [address(wallet)], /trustline|account entry|Error\(Contract, #(6|13)\)/i, asset) !== null;
+  }
+
+  async exists(): Promise<boolean> {
+    return (await this.rpc.getLedgerEntries(this.contract.getFootprint())).entries.length > 0;
+  }
+
+  async codeHash(): Promise<string> {
+    return createHash("sha256").update(await this.rpc.getContractWasmByContractId(this.contract.contractId())).digest("hex");
+  }
+
+  /** Hands a newly deployed contract to its manager. Continues where an earlier attempt stopped. */
+  async setUp(manager: string, assetContractId: string): Promise<number> {
+    const signer = address(this.signer.publicKey());
+    const { sequence } = await this.rpc.getLatestLedger();
+    const admin = await this.read("admin", [], /Error\(Contract, #\d+\)/);
+    if (admin === null) await this.invoke("initialize", [signer, address(assetContractId)]);
+    else if (admin !== this.signer.publicKey()) throw new Error("The contract belongs to someone else");
+    const current = await this.manager();
+    if (current === null) {
+      await this.invoke("set_settlement_operator", [signer, signer, xdr.ScVal.scvBool(true)]);
+      // Last, because it takes every other setup right away from the server.
+      await this.invoke("set_manager", [signer, address(manager)]);
+    } else if (current !== manager) throw new Error("The contract has another manager");
+    return sequence;
+  }
+
+  deposit(amount: bigint): Promise<StellarTransactionEvidence> {
+    return this.invoke("deposit", [address(this.signer.publicKey()), i128(amount)]);
   }
 
   async pendingUpdate(): Promise<string | null> {
@@ -209,7 +252,7 @@ export class SorobanContractAdapter implements SorobanSettlementAdapter {
   async prepareForWallet(wallet: string, call: ManagerCall): Promise<WalletTransaction> {
     const args = [address(wallet), ...callArguments(call)];
     try {
-      const account = await this.walletAccount(wallet);
+      const account = await this.fundedAccount(wallet);
       const raw = new TransactionBuilder(account, { fee: "1000000", networkPassphrase: this.networkPassphrase })
         .addOperation(this.contract.call(call.method, ...args))
         .setTimeout(300)
@@ -244,7 +287,7 @@ export class SorobanContractAdapter implements SorobanSettlementAdapter {
   }
 
   /** On Testnet a wallet that has never been funded is given free test XLM for the network fee. */
-  private async walletAccount(wallet: string) {
+  async fundedAccount(wallet: string) {
     try {
       return await this.rpc.getAccount(wallet);
     } catch (error) {
@@ -272,25 +315,24 @@ export class SorobanContractAdapter implements SorobanSettlementAdapter {
     return result.result ? scValToNative(result.result.retval) : null;
   }
 
-  /** One signer means one sequence number, so transactions are sent strictly in turn. */
   private invoke(method: string, args: ReturnType<typeof nativeToScVal>[]): Promise<StellarTransactionEvidence> {
-    const run = this.queue.then(() => this.submit(method, args));
-    this.queue = run.catch(() => undefined);
-    return run;
+    return this.run(method, this.contract.call(method, ...args));
   }
 
-  private async submit(method: string, args: ReturnType<typeof nativeToScVal>[]): Promise<StellarTransactionEvidence> {
+  /** Signs with the server's key, plus the keys of any other accounts the operations act for. */
+  run(method: string, operations: xdr.Operation | xdr.Operation[], alsoSign: Keypair[] = []): Promise<StellarTransactionEvidence> {
+    return this.queue.add(() => this.submit(method, [operations].flat(), alsoSign));
+  }
+
+  private async submit(method: string, operations: xdr.Operation[], alsoSign: Keypair[]): Promise<StellarTransactionEvidence> {
     try {
       const account = await this.rpc.getAccount(this.signer.publicKey());
-      const raw = new TransactionBuilder(account, {
-        fee: "1000000",
-        networkPassphrase: this.networkPassphrase,
-      })
-        .addOperation(this.contract.call(method, ...args))
-        .setTimeout(60)
-        .build();
-      const prepared = await this.rpc.prepareTransaction(raw);
-      prepared.sign(this.signer);
+      const builder = new TransactionBuilder(account, { fee: "1000000", networkPassphrase: this.networkPassphrase });
+      for (const operation of operations) builder.addOperation(operation);
+      const raw = builder.setTimeout(60).build();
+      // Only contract calls need preparing. Ordinary Stellar operations cannot be.
+      const prepared = alsoSign.length ? raw : await this.rpc.prepareTransaction(raw);
+      prepared.sign(this.signer, ...alsoSign);
       return await this.send(method, prepared, Buffer.from(prepared.hash()).toString("hex"));
     } catch (error) {
       if (error instanceof StellarExecutionError) throw error;
@@ -360,15 +402,4 @@ export class SorobanContractAdapter implements SorobanSettlementAdapter {
       );
     }
   }
-}
-
-export function createSorobanAdapter(
-  rpcUrl: string,
-  contractId: string,
-  signerSecret: string | undefined,
-  network: StellarNetwork,
-  latestWasmHash: string | null = null,
-): SorobanContractAdapter | null {
-  if (!signerSecret) return null;
-  return new SorobanContractAdapter(new RpcServer(rpcUrl), contractId, signerSecret, network, undefined, latestWasmHash);
 }

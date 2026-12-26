@@ -208,6 +208,24 @@ export class ReconciliationWorker {
   }
 }
 
+/** How many workspaces besides the main one are checked each time, longest unchecked first. */
+const WORKSPACES_PER_RUN = 5;
+
+export async function reconcileWorkspaces(pool: Pool, rpcUrl: string, mainContractId: string): Promise<void> {
+  const others = await pool.query<{ id: string }>(`
+    SELECT t.soroban_contract_id AS id FROM treasury_accounts t
+    LEFT JOIN reconciliation_cursors c ON c.contract_id = t.soroban_contract_id
+    WHERE t.status = 'active' AND t.soroban_contract_id IS NOT NULL AND t.soroban_contract_id <> $1
+    ORDER BY c.updated_at NULLS FIRST LIMIT $2
+  `, [mainContractId, WORKSPACES_PER_RUN]);
+  const failures: unknown[] = [];
+  // One workspace that cannot be read must not stop the rest.
+  for (const id of [mainContractId, ...others.rows.map((row) => row.id)]) {
+    await createReconciliationWorker(pool, rpcUrl, id).runOnce().catch((error: unknown) => failures.push(error));
+  }
+  if (failures.length) throw failures[0];
+}
+
 export function createReconciliationWorker(
   pool: Pool,
   rpcUrl: string,
