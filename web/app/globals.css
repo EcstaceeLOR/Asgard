@@ -3957,6 +3957,7 @@ html { scroll-behavior: smooth; scroll-padding-top: 24px; }
 
 /* Switching workspace */
 .workspace-menu { position: relative; z-index: 3; }
+.sidebar-bottom:has([aria-expanded="true"]) { z-index: 2; }
 .workspace-options { position: absolute; right: 0; bottom: calc(100% + 8px); left: 0; padding: 7px; border: 1px solid var(--line-strong); border-radius: 16px; background: #1a1540; box-shadow: 0 20px 50px rgba(3, 2, 12, 0.7); }
 .workspace-options > p { padding: 6px 9px 7px; color: var(--muted); font-size: 13px; }
 .workspace-options button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 40px; padding: 8px 9px; border: 0; border-radius: 10px; background: none; color: #e4def9; font-size: 14px; text-align: left; }

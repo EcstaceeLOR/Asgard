@@ -4,7 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
-import { Keypair, StrKey, TransactionBuilder } from "@stellar/stellar-sdk";
+import { Keypair, StrKey, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
 import { loadConfig } from "../src/config/env.js";
 import { createApiServer } from "../src/api/server.js";
 import { createDbPool } from "../src/db/client.js";
@@ -732,10 +732,10 @@ test("the manager creates a budget, funds it, adds a payee and removes it, all s
 
 test("every event of one transaction is recorded, once", { skip: !enabled }, async () => {
   assert.ok(pool);
-  const contractId = (await pool.query<{ id: string }>("SELECT soroban_contract_id AS id FROM treasury_accounts WHERE status = 'active' LIMIT 1")).rows[0]?.id;
+  const contractId = (await pool.query<{ id: string }>("SELECT soroban_contract_id AS id FROM treasury_accounts WHERE organization_id = (SELECT id FROM organizations WHERE is_demo)")).rows[0]?.id;
   assert.ok(contractId);
   const saved = (await pool.query("SELECT * FROM reconciliation_cursors WHERE contract_id = $1", [contractId])).rows[0];
-  const event = (id: string) => ({ id, type: "contract", ledger: 50, transactionIndex: 1, operationIndex: 0, topic: [], value: null, txHash: "e".repeat(64) });
+  const event = (id: string) => ({ id, type: "contract", ledger: 50, transactionIndex: 1, operationIndex: 0, topic: [xdr.ScVal.scvSymbol("treasury_deposit")], value: null, txHash: "e".repeat(64) });
   const rpc = {
     getLatestLedger: async () => ({ sequence: 100 }),
     getHealth: async () => ({ oldestLedger: 1 }),
@@ -749,6 +749,8 @@ test("every event of one transaction is recorded, once", { skip: !enabled }, asy
   try {
     await rewind();
     assert.equal((await worker.runOnce()).eventsInserted, 2);
+    const history = success(await api<Array<{ eventType: string; payload: { transactionHash?: string } }>>("/api/v1/audit"));
+    assert.equal(history.filter((item) => item.eventType === "treasury_deposit" && item.payload.transactionHash === "e".repeat(64)).length, 2, "History names each event and links to it");
     await rewind();
     assert.equal((await worker.runOnce()).eventsInserted, 0, "seen again, but not recorded twice");
   } finally {

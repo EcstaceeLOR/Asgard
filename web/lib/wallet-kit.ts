@@ -1,11 +1,9 @@
 "use client";
 
 /**
- * Stellar browser-wallet connectors.
- *
- * Varial (formerly Freighter) is reached through its official SDK, because the
- * extension does not add an API to the page by itself. xBull, Rabet, and Hana
- * expose their own injected providers.
+ * Connects Varial (formerly Freighter) through its official SDK, because the extension does not
+ * add an API to the page by itself. It is the only wallet offered, since a financial manager must
+ * be able to sign budgets and approvals, not just log in.
  */
 
 export interface WalletOption {
@@ -27,7 +25,6 @@ export class WalletNotInstalledError extends Error {
 }
 
 type UnknownRecord = Record<string, unknown>;
-type SignMessage = (message: string, options?: { address?: string }) => Promise<unknown>;
 
 const varialSdk = () => import("@stellar/varial-sdk");
 let varialFound = false;
@@ -40,26 +37,6 @@ function probeVarial(): boolean {
   return varialFound;
 }
 
-declare global {
-  interface Window {
-    xBullSDK?: {
-      connect?: (params: { canRequestPublicKey: boolean; canRequestSign: boolean }) => Promise<unknown>;
-      getPublicKey?: () => Promise<string>;
-      signMessage?: SignMessage;
-    };
-    rabet?: {
-      connect?: () => Promise<{ publicKey?: string } | string>;
-      signMessage?: SignMessage;
-    };
-    hanaWallet?: {
-      stellar?: {
-        getPublicKey?: () => Promise<string>;
-        signMessage?: SignMessage;
-      };
-    };
-  }
-}
-
 export const walletOptions: WalletOption[] = [
   {
     id: "varial",
@@ -68,30 +45,6 @@ export const walletOptions: WalletOption[] = [
     tone: "violet",
     installUrl: "https://www.varialwallet.com",
     detect: () => typeof window !== "undefined" && probeVarial(),
-  },
-  {
-    id: "xbull",
-    name: "xBull",
-    tagline: "Extension or web wallet",
-    tone: "amber",
-    installUrl: "https://xbull.app",
-    detect: () => Boolean(typeof window !== "undefined" && window.xBullSDK),
-  },
-  {
-    id: "rabet",
-    name: "Rabet",
-    tagline: "Browser extension",
-    tone: "blue",
-    installUrl: "https://rabet.io",
-    detect: () => Boolean(typeof window !== "undefined" && window.rabet),
-  },
-  {
-    id: "hana",
-    name: "Hana",
-    tagline: "Browser extension",
-    tone: "pink",
-    installUrl: "https://hanawallet.io",
-    detect: () => Boolean(typeof window !== "undefined" && window.hanaWallet?.stellar),
   },
 ];
 
@@ -138,40 +91,11 @@ async function connectVarial(): Promise<string> {
   return address;
 }
 
-async function connectXBull(): Promise<string> {
-  const sdk = window.xBullSDK;
-  if (!sdk?.connect || !sdk.getPublicKey) throw new WalletNotInstalledError("xBull", "https://xbull.app");
-  await sdk.connect({ canRequestPublicKey: true, canRequestSign: true });
-  const address = await sdk.getPublicKey();
-  if (!address) throw new Error("xBull did not return a public key. Approve the connection request in xBull and try again.");
-  return address;
-}
-
-async function connectRabet(): Promise<string> {
-  const rabet = window.rabet;
-  if (!rabet?.connect) throw new WalletNotInstalledError("Rabet", "https://rabet.io");
-  const result = await rabet.connect();
-  const address = typeof result === "string" ? result : result?.publicKey || "";
-  if (!address) throw new Error("Rabet did not return a public key. Approve the connection in Rabet and try again.");
-  return address;
-}
-
-async function connectHana(): Promise<string> {
-  const stellar = window.hanaWallet?.stellar;
-  if (!stellar?.getPublicKey) throw new WalletNotInstalledError("Hana", "https://hanawallet.io");
-  const address = await stellar.getPublicKey();
-  if (!address) throw new Error("Hana did not return a public key. Unlock Hana and try again.");
-  return address;
-}
-
 export async function connectWalletById(id: string): Promise<{ address: string; walletId: string; walletName: string }> {
   if (typeof window === "undefined") throw new Error("Wallet connection is only available in the browser.");
   let address = "";
   try {
     if (id === "varial") address = await connectVarial();
-    else if (id === "xbull") address = await connectXBull();
-    else if (id === "rabet") address = await connectRabet();
-    else if (id === "hana") address = await connectHana();
     else throw new Error("Choose a supported Stellar wallet.");
   } catch (reason) {
     throw normalizeWalletError(reason, "We couldn't connect to that wallet. Unlock it and try again.");
@@ -204,14 +128,8 @@ function unwrapSignature(value: unknown): string {
 /** Asks the wallet to sign the login challenge, which proves the user controls the address. */
 export async function signWalletMessage(id: string, address: string, message: string): Promise<string> {
   try {
-    let result: unknown;
-    if (id === "varial") {
-      result = await (await varialSdk()).signMessage(message, { address });
-    } else {
-      const provider = id === "xbull" ? window.xBullSDK : id === "rabet" ? window.rabet : window.hanaWallet?.stellar;
-      if (!provider?.signMessage) throw new Error("This wallet cannot sign login messages yet. Please use Varial.");
-      result = await provider.signMessage(message, { address });
-    }
+    if (id !== "varial") throw new Error("Please connect with Varial.");
+    const result: unknown = await (await varialSdk()).signMessage(message, { address });
     const signature = unwrapSignature(result);
     if (!signature) throw new Error("The wallet did not sign the login message. Please try again.");
     return signature;
@@ -222,7 +140,7 @@ export async function signWalletMessage(id: string, address: string, message: st
 
 /** Asks the wallet to sign a prepared Soroban transaction. Asgard submits it afterwards. */
 export async function signWalletTransaction(id: string, address: string, xdr: string, networkPassphrase: string): Promise<string> {
-  if (id !== "varial") throw new Error("Approvals and limits need Varial for now. Please connect with Varial.");
+  if (id !== "varial") throw new Error("Please connect with Varial.");
   try {
     const result = await (await varialSdk()).signTransaction(xdr, { networkPassphrase, address });
     if (result.error) throw result.error;

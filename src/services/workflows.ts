@@ -251,8 +251,12 @@ export class WorkflowService {
       LEFT JOIN users u ON u.id = ae.actor_user_id
       WHERE ae.organization_id = $1
       UNION ALL
-      SELECT se.id::text, 'soroban_event', NULL, se.event_type, 'soroban', NULL,
-        se.payload, se.observed_at
+      SELECT se.id::text, 'soroban_event', NULL,
+        CASE WHEN se.event_type = 'contract' THEN COALESCE(se.payload->'topics'->>0, se.event_type) ELSE se.event_type END,
+        'soroban', NULL,
+        CASE WHEN jsonb_typeof(se.payload->'value') = 'object' THEN se.payload->'value' ELSE '{}'::jsonb END
+          || jsonb_build_object('transactionHash', se.transaction_hash),
+        se.observed_at
       FROM soroban_events se
       JOIN treasury_accounts t ON t.id = se.treasury_id
       WHERE t.organization_id = $1

@@ -463,7 +463,7 @@ function WalletPickerModal() {
         <div className="eyebrow">Stellar wallet</div>
         <h2 id="wallet-picker-title">Connect a wallet</h2>
         <p className="modal-description">
-          Pick the wallet you use for Stellar. You will be asked to sign a short login message. It costs nothing and cannot move money. Asgard never asks for your secret key.
+          You will be asked to sign a short login message. It costs nothing and cannot move money. Asgard never asks for your secret key.
         </p>
         <div className="wallet-option-list">
           {walletOptions.map((option) => {
@@ -516,7 +516,7 @@ function WalletPickerModal() {
           <span>
             New to Stellar?{" "}
             <a href="https://www.varialwallet.com" target="_blank" rel="noreferrer">Get Varial <ArrowUpRight size={11} aria-hidden="true" /></a>{" "}
-            or use xBull, Rabet, or Hana. Then come back here to connect.
+            in your browser, then come back here to connect.
           </span>
         </div>
       </section>

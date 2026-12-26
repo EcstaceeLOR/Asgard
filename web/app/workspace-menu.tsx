@@ -63,7 +63,7 @@ export function DemoNotice() {
   return (
     <aside className="demo-notice">
       <Eye size={17} aria-hidden="true" />
-      <p><strong>Demo workspace, view only.</strong> Look at anything you like. To create budgets and make payments, use your own workspace.</p>
+      <p><strong>Demo workspace, view only.</strong> Make changes and payments in your own.</p>
       <Link href="/enter?own" className="btn btn-primary btn-small">{ownName ? `Open ${ownName}` : "Open your own workspace"}</Link>
     </aside>
   );

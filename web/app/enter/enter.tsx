@@ -122,7 +122,7 @@ function OwnWorkspace({ onBack }: { onBack: () => void }) {
         <p className="enter-waiting" role="status"><Loader2 size={18} className="spin" aria-hidden="true" />Opening your workspace…</p>
       ) : !signedIn ? (
         <>
-          <p>Your wallet is your way in, and it makes you the financial manager of your workspace. Use a Stellar wallet set to the test network.</p>
+          <p>Your wallet is your way in, and it makes you the financial manager of your workspace. You need Varial (formerly Freighter), a free browser extension, on a computer and set to the test network.</p>
           <p>You sign a short login message. It costs nothing and cannot move money.</p>
           <button type="button" className="btn btn-primary btn-large" onClick={connectWallet} disabled={connecting}>
             {connecting ? <Loader2 size={17} className="spin" aria-hidden="true" /> : <Wallet size={17} aria-hidden="true" />}

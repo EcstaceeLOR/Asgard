@@ -31,7 +31,7 @@ export function TestMoneyButton({ asset, small = false, onAdded }: { asset: Trea
     <>
       <button type="button" className={`btn btn-small ${small ? "btn-secondary" : "btn-primary"}`} onClick={() => void add()} disabled={busy}>
         {busy ? <Loader2 size={15} className="spin" aria-hidden="true" /> : <Coins size={15} aria-hidden="true" />}
-        {busy ? "Sending test money…" : `Get ${formatMoney(workspace.testMoney.amount, asset.decimals, asset.code)} for testing`}
+        {busy ? "Sending test money…" : `Get ${formatMoney(workspace.testMoney.amount, asset.decimals, `test ${asset.code}`)}`}
       </button>
       {error && <div className="inline-error" role="alert"><CircleAlert size={15} aria-hidden="true" /><span>{error}</span></div>}
     </>

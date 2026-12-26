@@ -25,7 +25,7 @@ import { useWorkspace } from "../../lib/workspace";
 import { AppShell } from "../navigation";
 import { Header } from "../components";
 
-const SUPPORTED_WALLETS = "Varial (formerly Freighter), xBull, Rabet, and Hana";
+const SUPPORTED_WALLETS = "Varial (formerly Freighter)";
 
 export default function SettingsPage() {
   const {
