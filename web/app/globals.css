@@ -1846,8 +1846,8 @@ button.table-row:hover,
 
 .audit-head,
 .audit-row {
-  grid-template-columns: minmax(140px, 0.7fr) minmax(170px, 0.95fr) minmax(220px, 1.6fr) minmax(78px, 0.4fr) minmax(140px, 0.7fr);
-  min-width: 820px;
+  grid-template-columns: minmax(140px, 0.7fr) minmax(170px, 0.95fr) minmax(220px, 1.6fr) minmax(104px, 0.4fr) minmax(140px, 0.7fr);
+  min-width: 846px;
 }
 
 .reservation-row p,

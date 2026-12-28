@@ -10,20 +10,10 @@ import {
   shortHash,
   stellarExplorerUrl,
 } from "../../lib/api";
+import { historyDetails, historyWords } from "../../lib/history";
 import { useWorkspace } from "../../lib/workspace";
 import { AppShell } from "../navigation";
 import { ErrorPanel, Header, LoadingPanel } from "../components";
-
-function humanize(value: string): string {
-  const text = value
-    .replaceAll("settlement", "payment")
-    .replace(/([a-z])([A-Z])/g, (_, before: string, after: string) => `${before} ${after.toLowerCase()}`)
-    .replace(/[._-]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-  if (!text) return "";
-  return text.charAt(0).toUpperCase() + text.slice(1);
-}
 
 function sourceLabel(value: string): string {
   const normalized = value.toLowerCase();
@@ -31,7 +21,7 @@ function sourceLabel(value: string): string {
   if (normalized === "worker") return "Auto";
   if (normalized === "soroban") return "Contract";
   if (normalized === "stellar") return "Stellar";
-  return humanize(value);
+  return historyWords(value);
 }
 
 function payloadHash(payload: unknown): string | null {
@@ -40,19 +30,12 @@ function payloadHash(payload: unknown): string | null {
   return typeof value === "string" && value.length > 10 ? value : null;
 }
 
-const MONEY = /amount|limit$|payment$/i;
-
-/** What changed, in words. Identifiers and nested data are left out, and money is written as money. */
+/** What changed, in words, with money written as money. */
 function payloadSummary(payload: unknown): string {
-  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return "—";
-  const parts = Object.entries(payload).flatMap(([key, value]) => {
-    if (typeof value !== "string" && typeof value !== "number") return [];
-    const text = String(value);
-    if (!text.trim() || /hash|id$|key$|url|address|version|ledger/i.test(key) || /^[0-9a-f-]{32,}$/i.test(text)) return [];
-    if (MONEY.test(key) && /^\d+$/.test(text)) return [`${humanize(key)}: ${formatMoney(text, 7, "USDC")}`];
-    return [["reason", "name"].includes(key) ? text : `${humanize(key)}: ${/^\d{4}-\d\d-\d\dT/.test(text) ? formatDateTime(text) : text.replaceAll("_", " ")}`];
-  });
-  return parts.slice(0, 4).join(" · ") || "—";
+  return historyDetails(payload).map(({ label, value, kind }) => {
+    const text = kind === "money" ? formatMoney(value, 7, "USDC") : kind === "time" ? formatDateTime(value) : value;
+    return label ? `${label}: ${text}` : text;
+  }).join(" · ") || "—";
 }
 
 function csvValue(value: unknown): string {
@@ -90,7 +73,7 @@ export default function ActivityPage() {
     return (events || []).filter((event) => {
       if (source !== "all" && event.source !== source) return false;
       if (!term) return true;
-      return `${event.eventType} ${event.entityType} ${event.actorName || ""} ${payloadSummary(event.payload)}`.toLowerCase().includes(term);
+      return `${historyWords(event.eventType)} ${historyWords(event.entityType)} ${event.actorName || ""} ${payloadSummary(event.payload)}`.toLowerCase().includes(term);
     });
   }, [events, query, source]);
 
@@ -100,8 +83,8 @@ export default function ActivityPage() {
       ["Time", "What happened", "Item", "From", "Who", "Details", "Stellar link"],
       ...filtered.map((event) => [
         event.occurredAt,
-        humanize(event.eventType),
-        humanize(event.entityType),
+        historyWords(event.eventType),
+        historyWords(event.entityType),
         sourceLabel(event.source),
         event.actorName || "",
         payloadSummary(event.payload),
@@ -175,8 +158,8 @@ export default function ActivityPage() {
                 <div className="table-row audit-row" key={event.id}>
                   <span className="date-cell">{formatDateTime(event.occurredAt)}</span>
                   <div>
-                    <strong>{humanize(event.eventType)}</strong>
-                    <p>{event.actorName || humanize(event.entityType)}</p>
+                    <strong>{historyWords(event.eventType)}</strong>
+                    <p>{event.actorName || historyWords(event.entityType)}</p>
                   </div>
                   <div>
                     <span>{payloadSummary(event.payload)}</span>
