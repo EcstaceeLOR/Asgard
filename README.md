@@ -103,43 +103,11 @@ These rules are enforced on Stellar, not only in the app. If our server made a m
 
 ## Architecture
 
-```mermaid
-flowchart LR
-    Team(["Team member"]) -->|"asks for a payment"| Web["Website<br/>Next.js"]
-    Manager(["Financial manager<br/>own wallet"]) -->|"signs approvals<br/>and limits"| Web
-    Web --> API["API<br/>Node.js, TypeScript"]
-    API <-->|"words in,<br/>details out"| AI["Google Gemini<br/>reads the message"]
-    API <--> DB[("PostgreSQL<br/>requests and history")]
-    API -->|"holds and payments"| Contract["Treasury contract<br/>Rust, Soroban<br/>holds the money, checks the rules"]
-    Contract -->|"USDC"| Payee(["Payee"])
-
-    classDef person fill:#2a1b5c,stroke:#c0a0ff,color:#ffffff
-    classDef chain fill:#0f4d3c,stroke:#5fe7ba,color:#ffffff
-    class Team,Manager,Payee person
-    class Contract chain
-```
+![How Asgard fits together. A team member asks for a payment on the website, and the financial manager signs approvals and limits there with their own wallet. The website talks to the API. The API sends the words to Google Gemini and gets details back, keeps requests and history in PostgreSQL, and sends holds and payments to the treasury contract. The contract holds the money, checks the rules and pays the payee in USDC.](docs/images/how-it-works.webp)
 
 **What happens to one payment**
 
-```mermaid
-sequenceDiagram
-    actor T as Team member
-    participant A as Asgard
-    participant C as Treasury contract
-    actor M as Financial manager
-    T->>A: Pay Dev Freelance 2,000 USDC for Project Alpha
-    A->>A: Check every budget, pick Project Alpha
-    A->>C: Hold 2,000 USDC
-    C->>C: Check limit, payee, spending type and backup amount
-    alt Inside a limit the manager signed
-        A->>C: Pay as the agent
-    else Everything else
-        A->>M: Ask for approval
-        M->>C: Approve, signed with their own wallet
-        A->>C: Send the approved payment
-    end
-    C-->>A: Paid, with a Stellar transaction
-```
+![One payment, step by step. A team member asks Asgard to pay Dev Freelance 2,000 USDC for Project Alpha. Asgard checks every budget, picks Project Alpha and holds 2,000 USDC in the treasury contract, which checks the limit, payee, spending type and backup amount. Inside a limit the manager signed, Asgard pays as the agent. Otherwise it asks the financial manager, who approves with their own wallet, and then sends the approved payment. The contract confirms it with a Stellar transaction.](docs/images/one-payment.webp)
 
 **The AI is kept away from the money.** It only turns a sentence into details. Asgard checks that the payee and amount really appear in what you wrote, and ordinary code picks the budget, so the same request and balances always give the same answer.
 

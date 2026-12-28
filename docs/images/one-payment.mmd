@@ -1,0 +1,17 @@
+sequenceDiagram
+    actor T as Team member
+    participant A as Asgard
+    participant C as Treasury contract
+    actor M as Financial manager
+    T->>A: Pay Dev Freelance 2,000 USDC for Project Alpha
+    A->>A: Check every budget, pick Project Alpha
+    A->>C: Hold 2,000 USDC
+    C->>C: Check limit, payee, spending type and backup amount
+    alt Inside a limit the manager signed
+        A->>C: Pay as the agent
+    else Everything else
+        A->>M: Ask for approval
+        M->>C: Approve, signed with their own wallet
+        A->>C: Send the approved payment
+    end
+    C-->>A: Paid, with a Stellar transaction

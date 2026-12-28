@@ -1,0 +1,13 @@
+flowchart LR
+    Team(["Team member"]) -->|"asks for<br/>a payment"| Web["Website<br/>Next.js"]
+    Manager(["Financial manager<br/>own wallet"]) -->|"signs<br/>approvals<br/>and limits"| Web
+    Web --> API["API<br/>Node.js<br/>TypeScript"]
+    API <-->|"words in,<br/>details out"| AI["Google Gemini<br/>reads the message"]
+    API <--> DB[("PostgreSQL<br/>requests and history")]
+    API -->|"holds and<br/>payments"| Contract["Treasury contract<br/>Rust, Soroban<br/>holds the money<br/>checks the rules"]
+    Contract -->|"USDC"| Payee(["Payee"])
+
+    classDef person fill:#2a1b5c,stroke:#c0a0ff,color:#ffffff
+    classDef chain fill:#0f4d3c,stroke:#5fe7ba,color:#ffffff
+    class Team,Manager,Payee person
+    class Contract chain
